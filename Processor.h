@@ -58,19 +58,19 @@ public:
         rat=new RegisterAliasTable(config.num_regs, config.rob_size);
         for (int i = 0; i < config.adder_rs_size; i++)
         {
-            units.emplace_back(ExecutionUnit(UnitType::ADDER, config.add_lat));
+            units.emplace_back(ExecutionUnit(UnitType::ADDER, config.add_lat, config.adder_rs_size));
         }
         for (int i = 0; i < config.mult_rs_size; i++)
         {
-            units.emplace_back(ExecutionUnit(UnitType::MULTIPLIER, config.mul_lat));
+            units.emplace_back(ExecutionUnit(UnitType::MULTIPLIER, config.mul_lat, config.mult_rs_size));
         }
         for (int i = 0; i < config.div_rs_size; i++)
         {
-            units.emplace_back(ExecutionUnit(UnitType::DIVIDER, config.div_lat));
+            units.emplace_back(ExecutionUnit(UnitType::DIVIDER, config.div_lat, config.div_rs_size));
         }
         for (int i = 0; i < config.logic_rs_size; i++)
         {
-            units.emplace_back(ExecutionUnit(UnitType::LOGIC, config.logic_lat));
+            units.emplace_back(ExecutionUnit(UnitType::LOGIC, config.logic_lat, config.logic_rs_size));
         }
         lsq = new LoadStoreQueue();
         bp = BranchPredictor();

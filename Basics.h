@@ -68,4 +68,6 @@ struct RSEntry {
     bool ready;
 
     RSEntry() : rob_op1(-1), rob_op2(-1), value_op1(0), value_op2(0), destination(-1), A(0), ready(false) {}
+    RSEntry(int rob_op1, int rob_op2, int value_op1, int value_op2, int destination) :
+     rob_op1(rob_op1), rob_op2(rob_op2), value_op1(value_op1), value_op2(value_op2), destination(destination), A(0), ready(false) {}
 };

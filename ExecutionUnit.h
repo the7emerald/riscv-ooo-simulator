@@ -3,6 +3,7 @@
 #include <vector>
 #include <string>
 #include "Basics.h"
+#include "ReservationStation.cpp"
 
 class ExecutionUnit {
 public:
@@ -13,9 +14,9 @@ public:
     bool has_result = false; // result flag
     bool has_exception = false; // exception flag
 
-    RSEntry rs;
+    ReservationStation rs;
 
-    ExecutionUnit(UnitType t, int lat) : name(t), latency(lat) {};
+    ExecutionUnit(UnitType t, int lat, int rs_size) : name(t), latency(lat), rs(rs_size) {}
     
     void capture(int tag, int val) {};
 
