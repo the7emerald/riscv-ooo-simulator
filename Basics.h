@@ -49,21 +49,22 @@ struct ROBEntry {
     int arch_reg_id;
     int tag_id;
     int value_int;
+    bool raiseException;
 
-    ROBEntry() : valid(false), ready(false), arch_reg_id(-1), value_int(0), tag_id(-1) {}
-    ROBEntry(int reg_id, int value, int tag) : valid(false), ready(false), arch_reg_id(reg_id), value_int(value), tag_id(tag) {}
+    ROBEntry() : valid(false), ready(false), arch_reg_id(-1), value_int(0), tag_id(-1),raiseException(false) {}
+    ROBEntry(int reg_id, int value, int tag) : valid(false), ready(false), arch_reg_id(reg_id), value_int(value), tag_id(tag),raiseException(false) {}
 };
 
 struct RSEntry {
     // value, tag, ready ... for both operands
     // other fields as required
-    int tag_op1; //qi qj
-    int tag_op2;
+    int rob_op1; //qi qj
+    int rob_op2;
     int value_op1; //vi vj
     int value_op2;
     int destination; 
     int A;
     bool ready;
 
-    RSEntry() : tag_op1(-1), tag_op2(-1), value_op1(0), value_op2(0), destination(-1), A(0), ready(false) {}
+    RSEntry() : rob_op1(-1), rob_op2(-1), value_op1(0), value_op2(0), destination(-1), A(0), ready(false) {}
 };
