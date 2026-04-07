@@ -27,18 +27,18 @@ class ReorderBuffer {
             return head == tail;
         }
 
-        bool addEntry(int reg_id, int value, int tag) {
+        bool addEntry(int reg_id, int value, int tag,int pc) {
             if(isFull()) {
                 cout << "ROB is full! Cannot add entry." << endl;
                 return false;
             }
             tail = (tail + 1) % size;
-            buffer[tail] = ROBEntry(reg_id, value, tag);
+            buffer[tail] = ROBEntry(reg_id, value, tag,pc);
             return true;
         }
         //TODO: check for branch misredicts -- flush the rob accordingly -- also check for load store operations
         // If instructioin at head is ready, commit it and update head. UPDATE ONLY 1 INSTRUCTION PER CYCLE.
-        bool commitROB(bool &exception) {
+        bool commitROB(bool &exception, int &exception_pc) {
             if(isEmpty()) {
                 cout << "ROB is empty! Cannot commit anything." << endl;
                 return false;
@@ -46,6 +46,7 @@ class ReorderBuffer {
             if(buffer[head].raiseException) {
                 cout << "Instruction at head has raised an exception! Flushing ROB." << endl;
                 exception=true;
+                exception_pc=buffer[head].pc;
                 return false; // signal to flush the ROB
             }
             if(buffer[head].ready) {

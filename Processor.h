@@ -80,7 +80,6 @@ public:
 
     void flush() {
         rob->flushBuff();
-
     };
 
     void broadcastOnCDB() {};
@@ -104,7 +103,7 @@ public:
 
     bool stageCommit()
     {
-        return rob->commitROB(exception);
+        return rob->commitROB(exception, pc);
     };
 
     bool step()
@@ -112,7 +111,6 @@ public:
         clock_cycle++;
         bool toClear = stageCommit();
         if(exception) {
-            //TODO: uodate pc to the exceptionw ala insturction
             flush();
             return false; // stop execution on exception
         }

@@ -44,6 +44,7 @@ struct ProcessorConfig {
 struct ROBEntry {
     // valid bit, ready bit, architectural register ID
     // other fields as required
+    int pc;
     bool valid;
     bool ready;
     int arch_reg_id;
@@ -52,7 +53,7 @@ struct ROBEntry {
     bool raiseException;
 
     ROBEntry() : valid(false), ready(false), arch_reg_id(-1), value_int(0), tag_id(-1),raiseException(false) {}
-    ROBEntry(int reg_id, int value, int tag) : valid(false), ready(false), arch_reg_id(reg_id), value_int(value), tag_id(tag),raiseException(false) {}
+    ROBEntry(int reg_id, int value, int tag,int pc) : valid(false), ready(false), arch_reg_id(reg_id), value_int(value), tag_id(tag),raiseException(false), pc(pc) {}
 };
 
 struct RSEntry {
