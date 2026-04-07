@@ -99,9 +99,8 @@ struct RSEntry
     int rob_destination; // destination ROB entry
     int A; //store the dest address for mem instructions
     bool ready;
-    bool available; // if the entry is occupied or not
     
-    RSEntry(int rob_op1, int rob_op2, int value_op1, int value_op2, int rob_destination) : rob_op1(rob_op1), rob_op2(rob_op2), value_op1(value_op1), value_op2(value_op2), rob_destination(rob_destination), A(0), ready(false), available(false) {}
+    RSEntry(int rob_op1, int rob_op2, int value_op1, int value_op2, int rob_destination) : rob_op1(rob_op1), rob_op2(rob_op2), value_op1(value_op1), value_op2(value_op2), rob_destination(rob_destination), A(0), ready(false) {}
 };
 
 struct LSQEntry

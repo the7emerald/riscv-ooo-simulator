@@ -56,10 +56,10 @@ public:
         // Load-Store Unit
         rob = new ReorderBuffer(config.rob_size);
         rat = new RegisterAliasTable(config.num_regs, config.rob_size);
-        units.emplace_back(ExecutionUnit(UnitType::ADDER, config.add_lat, config.adder_rs_size));
-        units.emplace_back(ExecutionUnit(UnitType::MULTIPLIER, config.mul_lat, config.mult_rs_size));
-        units.emplace_back(ExecutionUnit(UnitType::DIVIDER, config.div_lat, config.div_rs_size));
-        units.emplace_back(ExecutionUnit(UnitType::LOGIC, config.logic_lat, config.logic_rs_size));
+        units.emplace_back(UnitType::ADDER, config.add_lat, config.adder_rs_size);
+        units.emplace_back(UnitType::MULTIPLIER, config.mul_lat, config.mult_rs_size);
+        units.emplace_back(UnitType::DIVIDER, config.div_lat, config.div_rs_size);
+        units.emplace_back(UnitType::LOGIC, config.logic_lat, config.logic_rs_size);
         lsq = new LoadStoreQueue();
         bp = BranchPredictor();
     }
@@ -88,7 +88,18 @@ public:
 
     void stageDecode() {};
 
-    void stageExecuteAndBroadcast() {};
+    void stageExecuteAndBroadcast(vector<pair<int, int>> &cdb)
+    {
+        for (auto &unit : units)
+        {
+            unit.executeCycle();
+            if (unit.has_result)
+            {
+                cdb.emplace_back(unit.result_tag, unit.result_value);
+            }
+        }
+        lsq->executeCycle(Memory);
+    };
 
     bool stageCommit()
     {
@@ -104,10 +115,20 @@ public:
             flush();
             return false; // stop execution on exception
         }
-        stageExecuteAndBroadcast();
+        vector<pair<int, int>> cdb; // pairs of <rob_index, value>
+        stageExecuteAndBroadcast(cdb);
         stageDecode();
         stageFetch();
-        rob->clearHeadROB(toClear);
+        for (auto &unit : units)
+        {
+            if (unit.has_rs_to_remove)
+            {
+                unit.rs.removeRS(unit.rs_index_to_remove);
+                unit.has_rs_to_remove = false;
+                unit.rs_index_to_remove = -1;
+            }
+        }
+        rob->clearHeadROB(toClear, ARF, rat);
         return true; // return false if CPU has no more to do after this cycle
     }
 

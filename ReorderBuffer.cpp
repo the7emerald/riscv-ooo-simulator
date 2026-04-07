@@ -1,6 +1,7 @@
 #include <iostream>
 #include <vector>
 #include "Basics.h"
+#include "RegisterAliasTable.cpp"
 
 using namespace std;
 
@@ -46,7 +47,7 @@ public:
 
     // TODO: check for branch misredicts -- flush the rob accordingly -- also check for load store operations
     //  If instructioin at head is ready, commit it and update head. UPDATE ONLY 1 INSTRUCTION PER CYCLE.
-    bool commitROB(bool &exception, int &exception_pc, int &arch_reg_id)
+    bool commitROB(bool &exception, int &exception_pc)
     {
         if (isEmpty())
         {
@@ -64,17 +65,19 @@ public:
         {
             // Commit the instruction at head
             cout << "Committing instruction with arch reg ID: " << buffer[head].arch_reg_id << " and value: " << buffer[head].value << endl;
-            arch_reg_id = buffer[head].arch_reg_id;
             return true;
         }
         cout << "Instruction at head is not ready! Cannot commit." << endl;
         return false;
     }
 
-    void clearHeadROB(bool toClear, vector<int> &reg_file){
+    void clearHeadROB(bool toClear, vector<int> &reg_file,RegisterAliasTable *rat) {
         if(toClear){
             cout << "Clearing head ROB entry with arch reg ID: " << buffer[head].arch_reg_id << endl;
             reg_file[buffer[head].arch_reg_id] = buffer[head].value;
+            if(rat->getROBId(buffer[head].arch_reg_id) == head) {
+                rat->unmapRegister(buffer[head].arch_reg_id); // mark as ready in RAT
+            }
             head = (head + 1) % size;
         }
     }
