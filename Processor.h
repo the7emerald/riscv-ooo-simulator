@@ -37,7 +37,7 @@ public:
     LoadStoreQueue *lsq;
     BranchPredictor bp;
     ReorderBuffer *rob;
-    RegisterAliasTable* rat;
+    RegisterAliasTable *rat;
 
     Processor(ProcessorConfig &config)
     {
@@ -55,30 +55,19 @@ public:
         // Bitwise Logic
         // Load-Store Unit
         rob = new ReorderBuffer(config.rob_size);
-        rat=new RegisterAliasTable(config.num_regs, config.rob_size);
-        for (int i = 0; i < config.adder_rs_size; i++)
-        {
-            units.emplace_back(ExecutionUnit(UnitType::ADDER, config.add_lat, config.adder_rs_size));
-        }
-        for (int i = 0; i < config.mult_rs_size; i++)
-        {
-            units.emplace_back(ExecutionUnit(UnitType::MULTIPLIER, config.mul_lat, config.mult_rs_size));
-        }
-        for (int i = 0; i < config.div_rs_size; i++)
-        {
-            units.emplace_back(ExecutionUnit(UnitType::DIVIDER, config.div_lat, config.div_rs_size));
-        }
-        for (int i = 0; i < config.logic_rs_size; i++)
-        {
-            units.emplace_back(ExecutionUnit(UnitType::LOGIC, config.logic_lat, config.logic_rs_size));
-        }
+        rat = new RegisterAliasTable(config.num_regs, config.rob_size);
+        units.emplace_back(ExecutionUnit(UnitType::ADDER, config.add_lat, config.adder_rs_size));
+        units.emplace_back(ExecutionUnit(UnitType::MULTIPLIER, config.mul_lat, config.mult_rs_size));
+        units.emplace_back(ExecutionUnit(UnitType::DIVIDER, config.div_lat, config.div_rs_size));
+        units.emplace_back(ExecutionUnit(UnitType::LOGIC, config.logic_lat, config.logic_rs_size));
         lsq = new LoadStoreQueue();
         bp = BranchPredictor();
     }
 
     void loadProgram(const std::string &filename);
 
-    void flush() {
+    void flush()
+    {
         rob->flushBuff();
     };
 
@@ -110,7 +99,8 @@ public:
     {
         clock_cycle++;
         bool toClear = stageCommit();
-        if(exception) {
+        if (exception)
+        {
             flush();
             return false; // stop execution on exception
         }

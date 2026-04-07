@@ -19,7 +19,7 @@ private:
     }
 
     // Update the RAT entry for a given architectural register with the corresponding ROB tag
-    void updateRAT(int arch_reg_id, int rob_id) {
+    void updateRegMap(int arch_reg_id, int rob_id) {
         if(arch_reg_id < 0 || arch_reg_id >= num_regs) {
             cout << "Invalid architectural register ID: " << arch_reg_id << endl;
             return;
@@ -38,6 +38,18 @@ private:
             return -1;
         }
         return rat_table[arch_reg_id];
+    }
+
+    void unmapRegister(int arch_reg_id) {
+        if(arch_reg_id < 0 || arch_reg_id >= num_regs) {
+            cout << "Invalid architectural register ID: " << arch_reg_id << endl;
+            return;
+        }
+        rat_table[arch_reg_id] = -1; // Unmap the register by setting it back to -1
+    }
+
+    void flushRAT() {
+        fill(rat_table.begin(), rat_table.end(), -1); // Reset all entries to -1
     }
 
 };

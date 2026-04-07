@@ -1,8 +1,39 @@
 #pragma once
 #include <string>
 
-enum class OpCode { ADD, SUB, ADDI, MUL, DIV, REM, LW, SW, BEQ, BNE, BLT, BLE, J, SLT, SLTI, AND, OR, XOR, ANDI, ORI, XORI };
-enum class UnitType { ADDER, MULTIPLIER, DIVIDER, LOADSTORE, BRANCH, LOGIC };
+enum class OpCode
+{
+    ADD,
+    SUB,
+    ADDI,
+    MUL,
+    DIV,
+    REM,
+    LW,
+    SW,
+    BEQ,
+    BNE,
+    BLT,
+    BLE,
+    J,
+    SLT,
+    SLTI,
+    AND,
+    OR,
+    XOR,
+    ANDI,
+    ORI,
+    XORI
+};
+enum class UnitType
+{
+    ADDER,
+    MULTIPLIER,
+    DIVIDER,
+    LOADSTORE,
+    BRANCH,
+    LOGIC
+};
 /**
  * ADDER: ADD, SUB, ADDI
  * MULTIPLIER: MUL
@@ -12,8 +43,9 @@ enum class UnitType { ADDER, MULTIPLIER, DIVIDER, LOADSTORE, BRANCH, LOGIC };
  * LOGIC: SLT, SLTI, AND, OR, XOR, ANDI, ORI, XORI
  */
 
- // dest, src1, src2 store numbers from 0-31, the register IDs.
-struct Instruction {
+// dest, src1, src2 store numbers from 0-31, the register IDs.
+struct Instruction
+{
     OpCode op;
     int dest;
     int src1;
@@ -22,7 +54,8 @@ struct Instruction {
     int pc;
 };
 
-struct ProcessorConfig {
+struct ProcessorConfig
+{
     int num_regs = 32;
     int rob_size = 64;
     int mem_size = 1024;
@@ -41,33 +74,46 @@ struct ProcessorConfig {
     int lsq_rs_size = 32;
 };
 
-struct ROBEntry {
+struct ROBEntry
+{
     // valid bit, ready bit, architectural register ID
     // other fields as required
-    int pc;
-    bool valid;
-    bool ready;
+    int pc;     // for branch mispredicts and execeptions
+    bool ready; // if value available
+    int value;  // val to store
     int arch_reg_id;
-    int tag_id;
-    int value_int;
-    bool raiseException;
+    bool raiseException; // if to raise exception
 
-    ROBEntry() : valid(false), ready(false), arch_reg_id(-1), value_int(0), tag_id(-1),raiseException(false) {}
-    ROBEntry(int reg_id, int value, int tag,int pc) : valid(false), ready(false), arch_reg_id(reg_id), value_int(value), tag_id(tag),raiseException(false), pc(pc) {}
+    ROBEntry(int reg_id, int value, int tag, int pc) : ready(false), arch_reg_id(reg_id), value(value), raiseException(false), pc(pc) {}
 };
 
-struct RSEntry {
+struct RSEntry
+{
     // value, tag, ready ... for both operands
     // other fields as required
-    int rob_op1; //qi qj
+    OpCode op;
+    int rob_op1; // qi qj
     int rob_op2;
-    int value_op1; //vi vj
+    int value_op1; // vi vj
     int value_op2;
-    int destination; 
-    int A;
+    int rob_destination; // destination ROB entry
+    int A; //store the dest address for mem instructions
     bool ready;
+    bool available; // if the entry is occupied or not
+    
+    RSEntry(int rob_op1, int rob_op2, int value_op1, int value_op2, int rob_destination) : rob_op1(rob_op1), rob_op2(rob_op2), value_op1(value_op1), value_op2(value_op2), rob_destination(rob_destination), A(0), ready(false), available(false) {}
+};
 
-    RSEntry() : rob_op1(-1), rob_op2(-1), value_op1(0), value_op2(0), destination(-1), A(0), ready(false) {}
-    RSEntry(int rob_op1, int rob_op2, int value_op1, int value_op2, int destination) :
-     rob_op1(rob_op1), rob_op2(rob_op2), value_op1(value_op1), value_op2(value_op2), destination(destination), A(0), ready(false) {}
+struct LSQEntry
+{
+    OpCode op;
+    int rob_destination; // destination ROB entry
+
+    int address;
+
+    //for store
+    int data;
+    int rob_data;
+    
+    LSQEntry(OpCode op, int rob_destination, int address) : op(op), rob_destination(rob_destination), address(address), data(0), rob_data(0) {}
 };
