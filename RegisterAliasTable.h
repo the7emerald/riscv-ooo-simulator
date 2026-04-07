@@ -1,3 +1,4 @@
+#pragma once
 #include <iostream>
 #include <vector>
 #include "Basics.h"
@@ -40,6 +41,11 @@ private:
         return rat_table[arch_reg_id];
     }
 
+    vector<int> getTableSnapshot()
+    {
+        return rat_table;
+    }
+
     void unmapRegister(int arch_reg_id) {
         if(arch_reg_id < 0 || arch_reg_id >= num_regs) {
             cout << "Invalid architectural register ID: " << arch_reg_id << endl;
@@ -53,3 +59,4 @@ private:
     }
 
 };
+

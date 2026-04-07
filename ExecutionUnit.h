@@ -6,13 +6,14 @@
 #include "Basics.h"
 #include "ReservationStation.cpp"
 
-class ExecutionUnit {
+class ExecutionUnit
+{
 public:
     // per-unit reservation station
     UnitType name;
     int latency;
-    
-    bool has_result = false; // result flag
+
+    bool has_result = false;    // result flag
     bool has_exception = false; // exception flag
     int result_tag = -1;
     int result_value = 0;
@@ -62,9 +63,8 @@ private:
     }
 
 public:
-
     ExecutionUnit(UnitType t, int lat, int rs_size) : name(t), latency(lat), rs(rs_size) {}
-    
+
     void capture(int tag, int val)
     {
         rs.respondToBroadcast(tag, val);
@@ -76,10 +76,25 @@ public:
         has_exception = false;
         has_rs_to_remove = false;
         rs_index_to_remove = -1;
-
+        // Issue the oldest ready entry from this unit's RS.
+        if (!busy)
+        {
+            auto ready_info = rs.getReadyEntryWithIndex();
+            RSEntry *ready = ready_info.second;
+            if (ready != nullptr)
+            {
+                cout << unitTypeToString(name) << " executing instruction with ROB destination: " << ready->rob_destination << " and operands: " << ready->value_op1 << ", " << ready->value_op2 << "\n";
+                active_rs_index = ready_info.first;
+                active_entry = *ready;
+                ready->ready = false;
+                cycles_left = latency;
+                busy = true;
+            }
+        }
         // Progress one cycle for currently executing instruction.
         if (busy)
         {
+            cout << unitTypeToString(name) << " executing with " << cycles_left << " cycles left\n";
             cycles_left--;
             if (cycles_left == 0)
             {
@@ -96,6 +111,7 @@ public:
                             has_exception = true;
                         else
                             out = a + b;
+                        cout << unitTypeToString(name) << " result: " << out << endl;
                     }
                     else if (active_entry.op == OpCode::SUB)
                     {
@@ -103,10 +119,12 @@ public:
                             has_exception = true;
                         else
                             out = a - b;
+                        cout << unitTypeToString(name) << " result: " << out << endl;
                     }
                     else if (active_entry.op == OpCode::SLT || active_entry.op == OpCode::SLTI)
                     {
                         out = (a < b) ? 1 : 0;
+                        cout << unitTypeToString(name) << " result: " << out << endl;
                     }
                     break;
 
@@ -176,21 +194,5 @@ public:
                 busy = false;
             }
         }
-
-        // Issue the oldest ready entry from this unit's RS.
-        if (!busy)
-        {
-            auto ready_info = rs.getReadyEntryWithIndex();
-            RSEntry *ready = ready_info.second;
-            if (ready != nullptr)
-            {
-                active_rs_index = ready_info.first;
-                active_entry = *ready;
-                ready->ready = false;
-                cycles_left = latency;
-                busy = true;
-            }
-        }
     };
-
 };

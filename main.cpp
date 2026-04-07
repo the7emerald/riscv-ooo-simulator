@@ -30,6 +30,7 @@ int main(int argc, char* argv[]) {
     // cpu.step() also stops execution of the program when done.
     // set 4th argument to -1 to run to completion.
     while (cpu.step()) {
+        cpu.dumpArchitecturalState();
         cycle_count++;
         if (max_cycles != -1 && cycle_count == max_cycles) {
             cout << "\n[!] Execution halted at cycle limit: " << max_cycles << "\n";

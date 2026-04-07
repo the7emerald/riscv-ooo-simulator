@@ -14,7 +14,7 @@
 #include "ExecutionUnit.h"
 #include "LoadStoreQueue.h"
 #include "ReorderBuffer.cpp"
-#include "RegisterAliasTable.cpp"
+#include "RegisterAliasTable.h"
 
 class Processor
 {
@@ -23,6 +23,10 @@ public:
     int clock_cycle;
 
     // pipeline registers
+    bool has_fetched_inst = false;
+    bool has_decode_inst = false;
+    Instruction fetched_inst{};
+    Instruction decode_inst{};
 
     std::vector<Instruction> inst_memory;
 
@@ -71,22 +75,172 @@ public:
         rob->flushBuff();
     };
 
-    void broadcastOnCDB() {};
-
-    void stageFetch() {
-        // if (pc < inst_memory.size()) {
-        //     const Instruction& inst = inst_memory[pc];
-        //     if(inst.op == OpCode::BEQ || inst.op == OpCode::BNE || inst.op == OpCode::BLT || inst.op == OpCode::BLE || inst.op == OpCode::J) {
-        //         pc = bp.predict(pc, inst.src1, inst.src2, inst.imm, inst.op);
-        //         // implement correct predict logic
-        //     }
-        //     else {
-        //         pc++; // default sequential execution
-        //     }
-        // }
+    void broadcastOnCDB(const vector<pair<int, int>> &cdb)
+    {
+        for (const auto &broadcast : cdb)
+        {
+            cout << "Broadcasting on CDB with tag: " << broadcast.first << " and value: " << broadcast.second << "\n";
+            int tag = broadcast.first;
+            int value = broadcast.second;
+            // Broadcast to reservation stations
+            for (auto &unit : units)
+            {
+                unit.capture(tag, value);
+            }
+            // Broadcast to LSQ
+            lsq->capture(tag, value);
+            // Update ROB entry
+            rob->updateEntry(tag, value);
+        }
     };
 
-    void stageDecode() {};
+    void stageFetch()
+    {
+        if (has_fetched_inst)
+        {
+            return;
+        }
+        if (pc < 0 || pc >= inst_memory.size())
+        {
+            return;
+        }
+
+        Instruction inst = inst_memory[pc];
+       cout<< "Fetched instruction at PC: " << pc << " with opcode: " << opCodeToString(inst.op) << "\n";
+        fetched_inst = inst;
+        has_fetched_inst = true;
+
+        if (inst.op == OpCode::BEQ || inst.op == OpCode::BNE || inst.op == OpCode::BLT || inst.op == OpCode::BLE)
+        {
+            pc = bp.predict(inst.pc, inst.imm, inst.op);
+        }
+        else if (inst.op == OpCode::J)
+        {
+            pc = inst.pc + inst.imm;
+        }
+        else
+        {
+            pc = inst.pc + 1;
+        }
+    };
+
+    void stageDecode()
+    {
+        if (!has_decode_inst && has_fetched_inst)
+        {
+            decode_inst = fetched_inst;
+            has_decode_inst = true;
+            has_fetched_inst = false;
+        }
+
+        if (!has_decode_inst)
+        {
+            return;
+        }
+
+        Instruction &inst = decode_inst;
+
+        if (inst.op == OpCode::LW || inst.op == OpCode::SW)
+        {
+            // LSQ dispatch intentionally deferred for now.
+            return;
+        }
+
+        int unit_idx = -1;
+        if (inst.op == OpCode::ADD || inst.op == OpCode::SUB || inst.op == OpCode::ADDI || inst.op == OpCode::SLT ||
+            inst.op == OpCode::SLTI || inst.op == OpCode::BEQ || inst.op == OpCode::BNE || inst.op == OpCode::BLT ||
+            inst.op == OpCode::BLE)
+        {
+            unit_idx = 0;
+        }
+        else if (inst.op == OpCode::MUL)
+        {
+            unit_idx = 1;
+        }
+        else if (inst.op == OpCode::DIV || inst.op == OpCode::REM)
+        {
+            unit_idx = 2;
+        }
+        else if (inst.op == OpCode::AND || inst.op == OpCode::OR || inst.op == OpCode::XOR || inst.op == OpCode::ANDI ||
+                 inst.op == OpCode::ORI || inst.op == OpCode::XORI)
+        {
+            unit_idx = 3;
+        }
+
+        if (rob->isFull())
+        {
+            return;
+        }
+        if (unit_idx != -1 && units[unit_idx].rs.isFull())
+        {
+            return;
+        }
+
+        bool writes_reg = (inst.op == OpCode::ADD || inst.op == OpCode::SUB || inst.op == OpCode::ADDI || inst.op == OpCode::MUL ||
+                           inst.op == OpCode::DIV || inst.op == OpCode::REM || inst.op == OpCode::SLT || inst.op == OpCode::SLTI ||
+                           inst.op == OpCode::AND || inst.op == OpCode::OR || inst.op == OpCode::XOR || inst.op == OpCode::ANDI ||
+                           inst.op == OpCode::ORI || inst.op == OpCode::XORI);
+
+        int arch_dest = writes_reg ? inst.dest : -1;
+        int rob_id = rob->allocateEntry(arch_dest, 0, inst.pc);
+        if (rob_id == -1)
+        {
+            return;
+        }
+
+        std::vector<int> rat_view = rat->getTableSnapshot();
+        std::vector<int> reg_view = ARF;
+
+        if (inst.op == OpCode::J)
+        {
+            if (writes_reg && inst.dest > 0)
+            {
+                rat->updateRegMap(inst.dest, rob_id);
+            }
+            rob->updateEntry(rob_id, 0);
+            has_decode_inst = false;
+            return;
+        }
+
+        if (unit_idx == -1)
+        {
+            has_decode_inst = false;
+            return;
+        }
+
+        auto materializeReadySource = [&](int arch_reg)
+        {
+            if (arch_reg < 0 || arch_reg >= rat_view.size())
+            {
+                return;
+            }
+            int tag = rat_view[arch_reg];
+            if (tag != -1 && rob->isEntryReady(tag))
+            {
+                reg_view[arch_reg] = rob->getEntryValue(tag);
+                rat_view[arch_reg] = -1;
+            }
+        };
+
+        materializeReadySource(inst.src1);
+        materializeReadySource(inst.src2);
+
+        bool src2_is_imm = (inst.op == OpCode::ADDI || inst.op == OpCode::SLTI || inst.op == OpCode::ANDI || inst.op == OpCode::ORI || inst.op == OpCode::XORI);
+        int rs_slot = units[unit_idx].rs.addEntry(rat_view, reg_view, rob_id, inst.src1, src2_is_imm ? -1 : inst.src2, inst.op, src2_is_imm, inst.imm);
+
+        if (rs_slot == -1)
+        {
+            return;
+        }
+
+        if (writes_reg && inst.dest > 0)
+        {
+            rat->updateRegMap(inst.dest, rob_id);
+        }
+
+        has_decode_inst = false;
+        cout << "Decoded instruction at PC: " << inst.pc << " and dispatched to " << unitTypeToString(units[unit_idx].name) << " with ROB ID: " << rob_id << "\n";
+    };
 
     void stageExecuteAndBroadcast(vector<pair<int, int>> &cdb)
     {
@@ -96,6 +250,7 @@ public:
             if (unit.has_result)
             {
                 cdb.emplace_back(unit.result_tag, unit.result_value);
+                cout << unitTypeToString(unit.name) << " adding to list Broadcasting on CDB with tag: " << unit.result_tag << " and value: " << unit.result_value << "\n";
             }
         }
         lsq->executeCycle(Memory);
@@ -106,8 +261,17 @@ public:
         return rob->commitROB(exception, pc);
     };
 
+    bool completed()
+    {
+        return pc >= inst_memory.size() && !has_fetched_inst && !has_decode_inst && rob->isEmpty();
+    }
+
     bool step()
     {
+        if (completed())
+        {
+            return false;
+        }
         clock_cycle++;
         bool toClear = stageCommit();
         if (exception)
@@ -129,6 +293,11 @@ public:
             }
         }
         rob->clearHeadROB(toClear, ARF, rat);
+        broadcastOnCDB(cdb);
+        if (completed())
+        {
+            return false;
+        }
         return true; // return false if CPU has no more to do after this cycle
     }
 
