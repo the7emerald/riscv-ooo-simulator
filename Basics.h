@@ -47,21 +47,23 @@ struct ROBEntry {
     bool valid;
     bool ready;
     int arch_reg_id;
+    int tag_id;
     int value_int;
 
-    ROBEntry() : valid(false), ready(false), arch_reg_id(-1), value_int(0) {}
-    ROBEntry(int reg_id, int value) : valid(false), ready(false), arch_reg_id(reg_id), value_int(value) {}
+    ROBEntry() : valid(false), ready(false), arch_reg_id(-1), value_int(0), tag_id(-1) {}
+    ROBEntry(int reg_id, int value, int tag) : valid(false), ready(false), arch_reg_id(reg_id), value_int(value), tag_id(tag) {}
 };
 
 struct RSEntry {
     // value, tag, ready ... for both operands
     // other fields as required
-    bool valid_op1;
-    bool valid_op2;
-    int tag_op1;
+    int tag_op1; //qi qj
     int tag_op2;
-    int value_op1;
+    int value_op1; //vi vj
     int value_op2;
+    int destination; 
+    int A;
+    bool ready;
 
-    RSEntry() : valid_op1(false), valid_op2(false), tag_op1(-1), tag_op2(-1), value_op1(0), value_op2(0) {}
+    RSEntry() : tag_op1(-1), tag_op2(-1), value_op1(0), value_op2(0), destination(-1), A(0), ready(false) {}
 };

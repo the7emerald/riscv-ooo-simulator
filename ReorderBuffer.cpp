@@ -27,13 +27,13 @@ class ReorderBuffer {
             return head == tail;
         }
 
-        bool addEntry(int reg_id, int value) {
+        bool addEntry(int reg_id, int value, int tag) {
             if(isFull()) {
                 cout << "ROB is full! Cannot add entry." << endl;
                 return false;
             }
             tail = (tail + 1) % size;
-            buffer[tail] = ROBEntry(reg_id, value);
+            buffer[tail] = ROBEntry(reg_id, value, tag);
             return true;
         }
         
@@ -54,15 +54,15 @@ class ReorderBuffer {
         }
 
         // Update ROB entry after execution is completed.
-        void updateEntry(int reg_id, int value) {
+        void updateEntry(int tag_id, int value) {
             for(int i = head; i != tail; i = (i + 1) % size) {
-                if(buffer[i].arch_reg_id == reg_id) {
+                if(buffer[i].tag_id == tag_id) {
                     buffer[i].value_int = value;
                     buffer[i].ready = true;
-                    cout << "Updated ROB entry for arch reg ID: " << reg_id << " with value: " << value << endl;
+                    cout << "Updated ROB entry for tag ID: " << tag_id << " with value: " << value << endl;
                     return;
                 }
             }
-            cout << "No matching ROB entry found for arch reg ID: " << reg_id << " to update!" << endl;
+            cout << "No matching ROB entry found for tag ID: " << tag_id << " to update!" << endl;
         }
 };
