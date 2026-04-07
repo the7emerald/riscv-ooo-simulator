@@ -18,15 +18,12 @@ public:
     int result_tag = -1;
     int result_value = 0;
     bool has_rs_to_remove = false;
-    int rs_index_to_remove = -1;
+    int rs_id_to_remove = -1;
 
     ReservationStation rs;
 
 private:
-    bool busy = false;
-    int cycles_left = 0;
-    int active_rs_index = -1;
-    RSEntry active_entry = RSEntry(-1, -1, 0, 0, -1);
+    std::queue<pair<int, RSEntry>> active_entry;
 
     bool addWillOverflow(int a, int b)
     {
@@ -63,7 +60,11 @@ private:
     }
 
 public:
-    ExecutionUnit(UnitType t, int lat, int rs_size) : name(t), latency(lat), rs(rs_size) {}
+    ExecutionUnit(UnitType t, int lat, int rs_size) : name(t), latency(lat), rs(rs_size)
+    {
+        for (int i = 0; i < latency - 1; i++)
+            active_entry.push(std::make_pair(-1, RSEntry(-1, -1, 0, 0, -1)));
+    }
 
     void capture(int tag, int val)
     {
@@ -72,127 +73,132 @@ public:
 
     void executeCycle()
     {
+        //iterate over the queue by popping and then pushing again and print debugging
+        std::queue<pair<int, RSEntry>> temp_queue;
+        while (!active_entry.empty())
+        {
+            auto entry = active_entry.front();
+            active_entry.pop();
+            if (entry.first != -1)
+            {
+                cout << unitTypeToString(name) << " currently executing entry with ROB destination: " << entry.second.rob_destination << " and operands: " << entry.second.value_op1 << ", " << entry.second.value_op2 << "\n";
+            }
+            temp_queue.push(entry);
+        }
+        active_entry = temp_queue; // restore the original queue after printing
         has_result = false;
         has_exception = false;
         has_rs_to_remove = false;
-        rs_index_to_remove = -1;
+        rs_id_to_remove = -1;
         // Issue the oldest ready entry from this unit's RS.
-        if (!busy)
+        auto ready_info = rs.getReadyEntryWithIndex();
+        RSEntry *ready = ready_info.second;
+        if (ready != nullptr)
         {
-            auto ready_info = rs.getReadyEntryWithIndex();
-            RSEntry *ready = ready_info.second;
-            if (ready != nullptr)
-            {
-                cout << unitTypeToString(name) << " executing instruction with ROB destination: " << ready->rob_destination << " and operands: " << ready->value_op1 << ", " << ready->value_op2 << "\n";
-                active_rs_index = ready_info.first;
-                active_entry = *ready;
-                ready->ready = false;
-                cycles_left = latency;
-                busy = true;
-            }
+            cout << unitTypeToString(name) << " started executing instruction with ROB destination: " << ready->rob_destination << " and operands: " << ready->value_op1 << ", " << ready->value_op2 << "\n";
+            ready->executing = true;
+            active_entry.emplace(ready_info.first, *ready);
+        }
+        else
+        {
+            active_entry.emplace(-1, RSEntry(-1, -1, 0, 0, -1)); // No ready entry, push a dummy entry to maintain pipeline flow
         }
         // Progress one cycle for currently executing instruction.
-        if (busy)
+        if (active_entry.front().first != -1)
         {
-            cout << unitTypeToString(name) << " executing with " << cycles_left << " cycles left\n";
-            cycles_left--;
-            if (cycles_left == 0)
+            int a = active_entry.front().second.value_op1;
+            int b = active_entry.front().second.value_op2;
+            int out = 0;
+
+            switch (name)
             {
-                int a = active_entry.value_op1;
-                int b = active_entry.value_op2;
-                int out = 0;
-
-                switch (name)
+            case UnitType::ADDER:
+                if (active_entry.front().second.op == OpCode::ADD || active_entry.front().second.op == OpCode::ADDI)
                 {
-                case UnitType::ADDER:
-                    if (active_entry.op == OpCode::ADD || active_entry.op == OpCode::ADDI)
-                    {
-                        if (addWillOverflow(a, b))
-                            has_exception = true;
-                        else
-                            out = a + b;
-                        cout << unitTypeToString(name) << " result: " << out << endl;
-                    }
-                    else if (active_entry.op == OpCode::SUB)
-                    {
-                        if (subWillOverflow(a, b))
-                            has_exception = true;
-                        else
-                            out = a - b;
-                        cout << unitTypeToString(name) << " result: " << out << endl;
-                    }
-                    else if (active_entry.op == OpCode::SLT || active_entry.op == OpCode::SLTI)
-                    {
-                        out = (a < b) ? 1 : 0;
-                        cout << unitTypeToString(name) << " result: " << out << endl;
-                    }
-                    break;
-
-                case UnitType::MULTIPLIER:
-                    if (active_entry.op == OpCode::MUL)
-                    {
-                        if (mulWillOverflow(a, b))
-                            has_exception = true;
-                        else
-                            out = a * b;
-                    }
-                    break;
-
-                case UnitType::DIVIDER:
-                    if (b == 0)
-                    {
+                    if (addWillOverflow(a, b))
                         has_exception = true;
-                    }
-                    else if (active_entry.op == OpCode::DIV)
-                    {
-                        if (divWillOverflow(a, b))
-                            has_exception = true;
-                        else
-                            out = a / b;
-                    }
-                    else if (active_entry.op == OpCode::REM)
-                    {
-                        if (remWillOverflow(a, b))
-                            has_exception = true;
-                        else
-                            out = a % b;
-                    }
-                    break;
-
-                case UnitType::LOGIC:
-                    if (active_entry.op == OpCode::AND || active_entry.op == OpCode::ANDI)
-                        out = a & b;
-                    else if (active_entry.op == OpCode::OR || active_entry.op == OpCode::ORI)
-                        out = a | b;
-                    else if (active_entry.op == OpCode::XOR || active_entry.op == OpCode::XORI)
-                        out = a ^ b;
-                    break;
-
-                case UnitType::BRANCH:
-                    if (active_entry.op == OpCode::BEQ)
-                        out = (a == b) ? 1 : 0;
-                    else if (active_entry.op == OpCode::BNE)
-                        out = (a != b) ? 1 : 0;
-                    else if (active_entry.op == OpCode::BLT)
-                        out = (a < b) ? 1 : 0;
-                    else if (active_entry.op == OpCode::BLE)
-                        out = (a <= b) ? 1 : 0;
-                    break;
-
-                case UnitType::LOADSTORE:
-                    // LSQ handles memory semantics separately.
-                    out = active_entry.A;
-                    break;
+                    else
+                        out = a + b;
+                    cout << unitTypeToString(name) << " result: " << out << endl;
                 }
+                else if (active_entry.front().second.op == OpCode::SUB)
+                {
+                    if (subWillOverflow(a, b))
+                        has_exception = true;
+                    else
+                        out = a - b;
+                    cout << unitTypeToString(name) << " result: " << out << endl;
+                }
+                else if (active_entry.front().second.op == OpCode::SLT || active_entry.front().second.op == OpCode::SLTI)
+                {
+                    out = (a < b) ? 1 : 0;
+                    cout << unitTypeToString(name) << " result: " << out << endl;
+                }
+                break;
 
-                result_tag = active_entry.rob_destination;
-                result_value = out;
-                has_result = true;
-                has_rs_to_remove = true;
-                rs_index_to_remove = active_rs_index;
-                active_rs_index = -1;
-                busy = false;
+            case UnitType::MULTIPLIER:
+                if (active_entry.front().second.op == OpCode::MUL)
+                {
+                    if (mulWillOverflow(a, b))
+                        has_exception = true;
+                    else
+                        out = a * b;
+                }
+                break;
+
+            case UnitType::DIVIDER:
+                if (b == 0)
+                {
+                    has_exception = true;
+                }
+                else if (active_entry.front().second.op == OpCode::DIV)
+                {
+                    if (divWillOverflow(a, b))
+                        has_exception = true;
+                    else
+                        out = a / b;
+                }
+                else if (active_entry.front().second.op == OpCode::REM)
+                {
+                    if (remWillOverflow(a, b))
+                        has_exception = true;
+                    else
+                        out = a % b;
+                }
+                break;
+
+            case UnitType::LOGIC:
+                if (active_entry.front().second.op == OpCode::AND || active_entry.front().second.op == OpCode::ANDI)
+                    out = a & b;
+                else if (active_entry.front().second.op == OpCode::OR || active_entry.front().second.op == OpCode::ORI)
+                    out = a | b;
+                else if (active_entry.front().second.op == OpCode::XOR || active_entry.front().second.op == OpCode::XORI)
+                    out = a ^ b;
+                break;
+
+            case UnitType::BRANCH:
+                if (active_entry.front().second.op == OpCode::BEQ)
+                    out = (a == b) ? 1 : 0;
+                else if (active_entry.front().second.op == OpCode::BNE)
+                    out = (a != b) ? 1 : 0;
+                else if (active_entry.front().second.op == OpCode::BLT)
+                    out = (a < b) ? 1 : 0;
+                else if (active_entry.front().second.op == OpCode::BLE)
+                    out = (a <= b) ? 1 : 0;
+                break;
+
+            case UnitType::LOADSTORE:
+                // LSQ handles memory semantics separately.
+                out = active_entry.front().second.A;
+                break;
             }
+
+            result_tag = active_entry.front().second.rob_destination;
+            result_value = out;
+            has_result = true;
+            has_rs_to_remove = true;
+            rs_id_to_remove = active_entry.front().first;
         }
+        active_entry.pop();
     };
 };

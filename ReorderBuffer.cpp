@@ -103,7 +103,7 @@ public:
     {
         if (toClear)
         {
-            cout << "Clearing head ROB entry with arch reg ID: " << buffer[head].arch_reg_id << endl;
+            cout << "Clearing head ROB entry (pc: " << buffer[head].pc << ") with arch reg ID: " << buffer[head].arch_reg_id << endl;
             if (buffer[head].arch_reg_id > 0 && buffer[head].arch_reg_id < reg_file.size())
             {
                 reg_file[buffer[head].arch_reg_id] = buffer[head].value;
@@ -117,7 +117,7 @@ public:
     }
 
     // Update ROB entry after execution is completed.
-    void updateEntry(int rob_id, int value)
+    void updateEntry(int rob_id, int value, bool has_exception)
     {
         if (rob_id < 0 || rob_id >= size)
         {
@@ -126,6 +126,7 @@ public:
         }
         buffer[rob_id].value = value;
         buffer[rob_id].ready = true;
+        buffer[rob_id].raiseException = has_exception;
     }
 
     void flushBuff()

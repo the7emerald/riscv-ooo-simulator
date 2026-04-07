@@ -167,11 +167,14 @@ struct RSEntry
     int value_op1; // vi vj
     int value_op2;
     int rob_destination; // destination ROB entry
+    int rs_id; // stable per-RS unique id, independent of vector index
     int A; //store the dest address for mem instructions
     bool ready;
-    bool available; // if the entry is occupied or not
-    
-    RSEntry(int rob_op1, int rob_op2, int value_op1, int value_op2, int rob_destination) : rob_op1(rob_op1), rob_op2(rob_op2), value_op1(value_op1), value_op2(value_op2), rob_destination(rob_destination), A(0), ready(false), available(false) {}
+    bool executing; // if the instruction is currently executing in the EX unit
+
+    RSEntry(int rob_op1, int rob_op2, int value_op1, int value_op2, int rob_destination)
+        : rob_op1(rob_op1), rob_op2(rob_op2), value_op1(value_op1), value_op2(value_op2),
+          rob_destination(rob_destination), rs_id(-1), A(0), ready(false), executing(false) {}
 };
 
 struct LSQEntry {

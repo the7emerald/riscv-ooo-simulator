@@ -75,13 +75,12 @@ public:
         rob->flushBuff();
     };
 
-    void broadcastOnCDB(const vector<pair<int, int>> &cdb)
+    void broadcastOnCDB(const vector<tuple<int, int, bool>> &cdb)
     {
         for (const auto &broadcast : cdb)
         {
-            cout << "Broadcasting on CDB with tag: " << broadcast.first << " and value: " << broadcast.second << "\n";
-            int tag = broadcast.first;
-            int value = broadcast.second;
+            auto [tag, value, has_exception] = broadcast;
+            cout << "Broadcasting on CDB with tag: " << tag << " and value: " << value << " and exception: " << has_exception << "\n";
             // Broadcast to reservation stations
             for (auto &unit : units)
             {
@@ -90,7 +89,7 @@ public:
             // Broadcast to LSQ
             lsq->capture(tag, value);
             // Update ROB entry
-            rob->updateEntry(tag, value);
+            rob->updateEntry(tag, value, has_exception);
         }
     };
 
@@ -106,7 +105,7 @@ public:
         }
 
         Instruction inst = inst_memory[pc];
-       cout<< "Fetched instruction at PC: " << pc << " with opcode: " << opCodeToString(inst.op) << "\n";
+        cout << "Fetched instruction at PC: " << pc << " with opcode: " << opCodeToString(inst.op) << "\n";
         fetched_inst = inst;
         has_fetched_inst = true;
 
@@ -197,7 +196,7 @@ public:
             {
                 rat->updateRegMap(inst.dest, rob_id);
             }
-            rob->updateEntry(rob_id, 0);
+            rob->updateEntry(rob_id, 0, false);
             has_decode_inst = false;
             return;
         }
@@ -242,15 +241,15 @@ public:
         cout << "Decoded instruction at PC: " << inst.pc << " and dispatched to " << unitTypeToString(units[unit_idx].name) << " with ROB ID: " << rob_id << "\n";
     };
 
-    void stageExecuteAndBroadcast(vector<pair<int, int>> &cdb)
+    void stageExecuteAndBroadcast(vector<tuple<int, int, bool>> &cdb)
     {
         for (auto &unit : units)
         {
             unit.executeCycle();
             if (unit.has_result)
             {
-                cdb.emplace_back(unit.result_tag, unit.result_value);
-                cout << unitTypeToString(unit.name) << " adding to list Broadcasting on CDB with tag: " << unit.result_tag << " and value: " << unit.result_value << "\n";
+                cdb.emplace_back(unit.result_tag, unit.result_value, unit.has_exception);
+                cout << unitTypeToString(unit.name) << " adding to list Broadcasting on CDB with tag: " << unit.result_tag << " and value: " << unit.result_value << " and exception: " << unit.has_exception << "\n";
             }
         }
         lsq->executeCycle(Memory);
@@ -279,7 +278,7 @@ public:
             flush();
             return false; // stop execution on exception
         }
-        vector<pair<int, int>> cdb; // pairs of <rob_index, value>
+        vector<tuple<int, int, bool>> cdb; // tuples of <rob_index, value, has_exception>
         stageExecuteAndBroadcast(cdb);
         stageDecode();
         stageFetch();
@@ -287,9 +286,9 @@ public:
         {
             if (unit.has_rs_to_remove)
             {
-                unit.rs.removeRS(unit.rs_index_to_remove);
+                unit.rs.removeRS(unit.rs_id_to_remove);
                 unit.has_rs_to_remove = false;
-                unit.rs_index_to_remove = -1;
+                unit.rs_id_to_remove = -1;
             }
         }
         rob->clearHeadROB(toClear, ARF, rat);

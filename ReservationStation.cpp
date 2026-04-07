@@ -57,6 +57,7 @@ public:
 
         RSEntry newEntry = RSEntry(src1, src2, val1, val2, rob_destination);
         newEntry.op = op;
+        newEntry.rs_id = cnt++;
         if (src2_is_imm)
         {
             newEntry.A = imm;
@@ -66,13 +67,16 @@ public:
             newEntry.ready = true;
         }
         entries.push_back(newEntry);
-        return entries.size() - 1;
+        cout<< "Added entry to RS with ROB destination: " << rob_destination << ", rs_id: " << newEntry.rs_id << ", src1 tag: " << src1 << ", src1 value: " << val1 << ", src2 tag: " << src2 << ", src2 value: " << val2<< " ready: " << newEntry.ready << "\n";
+        return newEntry.rs_id;
     }
 
     void respondToBroadcast(int rob_index, int value)
     {
         for(auto &entry : entries)
         {
+            if(entry.executing || entry.ready) // skip entries that are currently executing in the EX unit
+                continue;
             if(entry.rob_op1 == rob_index)
             {
                 entry.value_op1 = value;
@@ -87,34 +91,32 @@ public:
             {
                 entry.ready = true; // mark entry as ready if both operands are ready
             }
+            cout<< "RS entry with ROB destination: " << entry.rob_destination << " updated with broadcast. src1 tag: " << entry.rob_op1 << ", src1 value: " << entry.value_op1 << ", src2 tag: " << entry.rob_op2 << ", src2 value: " << entry.value_op2 << "\n";
         }
-    }
-
-    RSEntry* getReadyEntry()
-    {
-        for(auto &entry : entries)
-        {
-            if(entry.ready)
-                return &entry;
-        }
-        return nullptr; // no ready entry found
     }
 
     pair<int, RSEntry*> getReadyEntryWithIndex()
     {
         for (int i = 0; i < entries.size(); i++)
         {
-            if (entries[i].ready)
-                return {i, &entries[i]};
+            if (entries[i].ready && !entries[i].executing) // only consider ready entries that are not currently executing
+                return {entries[i].rs_id, &entries[i]};
         }
         return {-1, nullptr};
     }
 
-    void removeRS(int idx)
+    void removeRS(int rs_id)
     {
-        if (idx < 0 || idx >= entries.size())
+        if (rs_id < 0)
             return;
-        entries.erase(entries.begin() + idx);
+        for (auto it = entries.begin(); it != entries.end(); ++it)
+        {
+            if (it->rs_id == rs_id)
+            {
+                entries.erase(it);
+                return;
+            }
+        }
     }
 
     void flush()
