@@ -99,20 +99,30 @@ struct RSEntry
     int rob_destination; // destination ROB entry
     int A; //store the dest address for mem instructions
     bool ready;
+    bool available; // if the entry is occupied or not
     
-    RSEntry(int rob_op1, int rob_op2, int value_op1, int value_op2, int rob_destination) : rob_op1(rob_op1), rob_op2(rob_op2), value_op1(value_op1), value_op2(value_op2), rob_destination(rob_destination), A(0), ready(false) {}
+    RSEntry(int rob_op1, int rob_op2, int value_op1, int value_op2, int rob_destination) : rob_op1(rob_op1), rob_op2(rob_op2), value_op1(value_op1), value_op2(value_op2), rob_destination(rob_destination), A(0), ready(false), available(false) {}
 };
 
-struct LSQEntry
-{
-    OpCode op;
-    int rob_destination; // destination ROB entry
+struct LSQEntry {
+    bool isLoad;
 
     int address;
+    bool addressReady;
 
-    //for store
-    int data;
-    int rob_data;
-    
-    LSQEntry(OpCode op, int rob_destination, int address) : op(op), rob_destination(rob_destination), address(address), data(0), rob_data(0) {}
+    int value;
+    bool valueReady;
+
+    int robTag;
+    bool executed;
+
+    LSQEntry(bool is_load, int rob_tag)
+        : isLoad(is_load),
+            address(0),
+            addressReady(false),
+            // value pertains only to stores, def values for load.
+            value(0),
+            valueReady(is_load),
+            robTag(rob_tag),
+            executed(false) {}
 };
