@@ -20,15 +20,15 @@ public:
         if (it != branch_counters.end())
         {
             int counter = it->second;
-            if (counter >= 2)
+            if (counter < 2)
                 return current_pc + imm;
             else
                 return current_pc + 1;
         }
         else
         {
-            branch_counters[current_pc] = 1; // Initialize counter for this branch to weakly taken
-            return current_pc + 1;
+            branch_counters[current_pc] = 0; // Initialize counter for this branch to weakly taken
+            return current_pc + imm;
         }
     }
 
@@ -40,9 +40,9 @@ public:
             correct_predictions++;
         }
         if (taken)
-            branch_counters[pc]++;
-        else
             branch_counters[pc]--;
+        else
+            branch_counters[pc]++;
         branch_counters[pc] = std::max(branch_counters[pc], 0);
         branch_counters[pc] = std::min(branch_counters[pc], 3);
     }
