@@ -27,8 +27,8 @@ public:
         }
         else
         {
-            branch_counters[current_pc] = 2; // Initialize counter for this branch to weakly taken
-            return current_pc + imm;
+            branch_counters[current_pc] = 1; // Initialize counter for this branch to weakly taken
+            return current_pc + 1;
         }
     }
 
@@ -40,9 +40,9 @@ public:
             correct_predictions++;
         }
         if (taken)
-            branch_counters[pc]--;
-        else
             branch_counters[pc]++;
+        else
+            branch_counters[pc]--;
         branch_counters[pc] = std::max(branch_counters[pc], 0);
         branch_counters[pc] = std::min(branch_counters[pc], 3);
     }

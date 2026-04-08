@@ -153,8 +153,14 @@ struct ROBEntry
     int value;  // val to store
     int arch_reg_id;
     bool raiseException; // if to raise exception
+    OpCode op;
+    int imm;
+    int predicted_next_pc;
+    bool valid;
 
-    ROBEntry(int reg_id, int value, int tag, int pc) : ready(false), arch_reg_id(reg_id), value(value), raiseException(false), pc(pc) {}
+    ROBEntry(int reg_id, int value, int tag, int pc)
+        : pc(pc), ready(false), value(value), arch_reg_id(reg_id), raiseException(false),
+          op(OpCode::ADD), imm(0), predicted_next_pc(-1), valid(true) {}
 };
 
 struct RSEntry
@@ -180,6 +186,11 @@ struct RSEntry
 struct LSQEntry {
     bool isLoad;
 
+    int baseTag;
+    int baseValue;
+    int storeValueTag;
+
+    int offset;
     int address;
     bool addressReady;
 
@@ -187,15 +198,29 @@ struct LSQEntry {
     bool valueReady;
 
     int robTag;
+    bool issued;
     bool executed;
+    int remainingLatency;
+    bool forwardingUsed;
+    int forwardedValue;
+    bool hasException;
 
     LSQEntry(bool is_load, int rob_tag)
         : isLoad(is_load),
+            baseTag(-1),
+            baseValue(0),
+            storeValueTag(-1),
+            offset(0),
             address(0),
             addressReady(false),
             // value pertains only to stores, def values for load.
             value(0),
             valueReady(is_load),
             robTag(rob_tag),
-            executed(false) {}
+            issued(false),
+            executed(false),
+            remainingLatency(0),
+            forwardingUsed(false),
+            forwardedValue(0),
+            hasException(false) {}
 };

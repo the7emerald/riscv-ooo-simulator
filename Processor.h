@@ -27,6 +27,8 @@ public:
     bool has_decode_inst = false;
     Instruction fetched_inst{};
     Instruction decode_inst{};
+    int fetched_predicted_next_pc = -1;
+    int decode_predicted_next_pc = -1;
 
     std::vector<Instruction> inst_memory;
 
@@ -42,6 +44,7 @@ public:
     BranchPredictor bp;
     ReorderBuffer *rob;
     RegisterAliasTable *rat;
+    bool control_hazard_flush = false;
 
     Processor(ProcessorConfig &config)
     {
@@ -64,7 +67,8 @@ public:
         units.emplace_back(UnitType::MULTIPLIER, config.mul_lat, config.mult_rs_size);
         units.emplace_back(UnitType::DIVIDER, config.div_lat, config.div_rs_size);
         units.emplace_back(UnitType::LOGIC, config.logic_lat, config.logic_rs_size);
-        lsq = new LoadStoreQueue();
+        units.emplace_back(UnitType::BRANCH, config.add_lat, config.br_rs_size);
+        lsq = new LoadStoreQueue(config.lsq_rs_size, config.mem_lat);
         bp = BranchPredictor();
     }
 
@@ -73,6 +77,17 @@ public:
     void flush()
     {
         rob->flushBuff();
+        rat->flushRAT();
+        for (auto &unit : units)
+        {
+            unit.flush();
+        }
+        lsq->flush();
+        has_fetched_inst = false;
+        has_decode_inst = false;
+        fetched_predicted_next_pc = -1;
+        decode_predicted_next_pc = -1;
+        control_hazard_flush = false;
     };
 
     void broadcastOnCDB(const vector<tuple<int, int, bool>> &cdb)
@@ -111,15 +126,18 @@ public:
 
         if (inst.op == OpCode::BEQ || inst.op == OpCode::BNE || inst.op == OpCode::BLT || inst.op == OpCode::BLE)
         {
-            pc = bp.predict(inst.pc, inst.imm, inst.op);
+            fetched_predicted_next_pc = bp.predict(inst.pc, inst.imm, inst.op);
+            pc = fetched_predicted_next_pc;
         }
         else if (inst.op == OpCode::J)
         {
-            pc = inst.pc + inst.imm;
+            fetched_predicted_next_pc = inst.pc + inst.imm;
+            pc = fetched_predicted_next_pc;
         }
         else
         {
-            pc = inst.pc + 1;
+            fetched_predicted_next_pc = inst.pc + 1;
+            pc = fetched_predicted_next_pc;
         }
     };
 
@@ -128,6 +146,7 @@ public:
         if (!has_decode_inst && has_fetched_inst)
         {
             decode_inst = fetched_inst;
+            decode_predicted_next_pc = fetched_predicted_next_pc;
             has_decode_inst = true;
             has_fetched_inst = false;
         }
@@ -139,16 +158,9 @@ public:
 
         Instruction &inst = decode_inst;
 
-        if (inst.op == OpCode::LW || inst.op == OpCode::SW)
-        {
-            // LSQ dispatch intentionally deferred for now.
-            return;
-        }
-
         int unit_idx = -1;
         if (inst.op == OpCode::ADD || inst.op == OpCode::SUB || inst.op == OpCode::ADDI || inst.op == OpCode::SLT ||
-            inst.op == OpCode::SLTI || inst.op == OpCode::BEQ || inst.op == OpCode::BNE || inst.op == OpCode::BLT ||
-            inst.op == OpCode::BLE)
+            inst.op == OpCode::SLTI)
         {
             unit_idx = 0;
         }
@@ -165,19 +177,31 @@ public:
         {
             unit_idx = 3;
         }
+        else if (inst.op == OpCode::BEQ || inst.op == OpCode::BNE || inst.op == OpCode::BLT || inst.op == OpCode::BLE)
+        {
+            unit_idx = 4;
+        }
+
+        bool is_memory = (inst.op == OpCode::LW || inst.op == OpCode::SW);
+        bool needs_rs = !is_memory && (unit_idx != -1);
 
         if (rob->isFull())
         {
             return;
         }
-        if (unit_idx != -1 && units[unit_idx].rs.isFull())
+        if (needs_rs && units[unit_idx].rs.isFull())
+        {
+            return;
+        }
+        if (is_memory && lsq->isFull())
         {
             return;
         }
 
         bool writes_reg = (inst.op == OpCode::ADD || inst.op == OpCode::SUB || inst.op == OpCode::ADDI || inst.op == OpCode::MUL ||
                            inst.op == OpCode::DIV || inst.op == OpCode::REM || inst.op == OpCode::SLT || inst.op == OpCode::SLTI ||
-                           inst.op == OpCode::AND || inst.op == OpCode::OR || inst.op == OpCode::XOR || inst.op == OpCode::ANDI ||
+                   inst.op == OpCode::AND || inst.op == OpCode::OR || inst.op == OpCode::XOR || inst.op == OpCode::ANDI ||
+                   inst.op == OpCode::LW ||
                            inst.op == OpCode::ORI || inst.op == OpCode::XORI);
 
         int arch_dest = writes_reg ? inst.dest : -1;
@@ -186,6 +210,7 @@ public:
         {
             return;
         }
+        rob->setEntryMetadata(rob_id, inst.op, inst.imm, decode_predicted_next_pc);
 
         std::vector<int> rat_view = rat->getTableSnapshot();
         std::vector<int> reg_view = ARF;
@@ -201,7 +226,7 @@ public:
             return;
         }
 
-        if (unit_idx == -1)
+        if (!is_memory && unit_idx == -1)
         {
             has_decode_inst = false;
             return;
@@ -223,6 +248,51 @@ public:
 
         materializeReadySource(inst.src1);
         materializeReadySource(inst.src2);
+
+        if (is_memory)
+        {
+            auto readSourceTagValue = [&](int arch_reg)
+            {
+                int tag = -1;
+                int value = 0;
+                if (arch_reg >= 0 && arch_reg < static_cast<int>(rat_view.size()))
+                {
+                    tag = rat_view[arch_reg];
+                    if (tag == -1)
+                    {
+                        value = reg_view[arch_reg];
+                    }
+                }
+                return std::make_pair(tag, value);
+            };
+
+            int lsq_slot = -1;
+            if (inst.op == OpCode::LW)
+            {
+                auto [baseTag, baseValue] = readSourceTagValue(inst.src1);
+                lsq_slot = lsq->addEntry(inst.op, rob_id, baseTag, baseValue, inst.imm);
+            }
+            else
+            {
+                auto [baseTag, baseValue] = readSourceTagValue(inst.src2);
+                auto [storeTag, storeValue] = readSourceTagValue(inst.src1);
+                lsq_slot = lsq->addEntry(inst.op, rob_id, baseTag, baseValue, inst.imm, storeTag, storeValue, storeTag == -1);
+            }
+
+            if (lsq_slot == -1)
+            {
+                return;
+            }
+
+            if (writes_reg && inst.dest > 0)
+            {
+                rat->updateRegMap(inst.dest, rob_id);
+            }
+
+            has_decode_inst = false;
+            cout << "Decoded instruction at PC: " << inst.pc << " and dispatched to LSQ with ROB ID: " << rob_id << "\n";
+            return;
+        }
 
         bool src2_is_imm = (inst.op == OpCode::ADDI || inst.op == OpCode::SLTI || inst.op == OpCode::ANDI || inst.op == OpCode::ORI || inst.op == OpCode::XORI);
         int rs_slot = units[unit_idx].rs.addEntry(rat_view, reg_view, rob_id, inst.src1, src2_is_imm ? -1 : inst.src2, inst.op, src2_is_imm, inst.imm);
@@ -253,11 +323,63 @@ public:
             }
         }
         lsq->executeCycle(Memory);
+        for (const auto &lsq_broadcast : lsq->getCompletedBroadcasts())
+        {
+            cdb.push_back(lsq_broadcast);
+            auto [tag, value, has_exception] = lsq_broadcast;
+            cout << "LSQ adding to list Broadcasting on CDB with tag: " << tag << " and value: " << value << " and exception: " << has_exception << "\n";
+        }
     };
 
     bool stageCommit()
     {
-        return rob->commitROB(exception, pc);
+        const ROBEntry *head = rob->peekHeadEntry();
+        int head_tag = rob->getHeadIndex();
+        if (head != nullptr)
+        {
+            if (head->op == OpCode::LW && head->ready)
+            {
+                if (!lsq->canCommitLoad(head_tag))
+                {
+                    return false;
+                }
+            }
+            else if (head->op == OpCode::SW && head->ready)
+            {
+                if (!lsq->canCommitStore(head_tag))
+                {
+                    return false;
+                }
+            }
+        }
+
+        bool should_flush = false;
+        int correct_pc = pc;
+        bool to_clear = rob->commitROB(exception, pc, should_flush, correct_pc, bp);
+        if (should_flush)
+        {
+            flush();
+            pc = correct_pc;
+            control_hazard_flush = true;
+            return false;
+        }
+
+        if (to_clear && head != nullptr)
+        {
+            if (head->op == OpCode::LW)
+            {
+                lsq->commitLoadByRobTag(head_tag);
+            }
+            else if (head->op == OpCode::SW)
+            {
+                if (!lsq->commitStoreByRobTag(head_tag, Memory))
+                {
+                    throw std::runtime_error("Failed to commit store at ROB head");
+                }
+            }
+        }
+
+        return to_clear;
     };
 
     bool completed()
@@ -273,6 +395,11 @@ public:
         }
         clock_cycle++;
         bool toClear = stageCommit();
+        if (control_hazard_flush)
+        {
+            control_hazard_flush = false;
+            return true;
+        }
         if (exception)
         {
             flush();

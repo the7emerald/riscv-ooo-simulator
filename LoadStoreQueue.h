@@ -1,13 +1,16 @@
 #pragma once
 #include <vector>
 #include <optional>
+#include <tuple>
 #include "Basics.h"
 
 class LoadStoreQueue {
 
 private:
     int capacity;
+    int latency;
     std::vector<LSQEntry> entries;
+    std::vector<std::tuple<int, int, bool>> completedBroadcasts;
 
     int findIndexByRobTag(int robTag) const {
         for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
@@ -18,12 +21,61 @@ private:
         return -1;
     }
 
+    bool olderStoreUnknownAddress(int idx) const {
+        for (int i = 0; i < idx; ++i) {
+            const LSQEntry& older = entries[i];
+            if (!older.isLoad && !older.addressReady) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool canIssueLoad(int idx) {
+        LSQEntry& load = entries[idx];
+        if (!load.addressReady || load.issued || load.executed) {
+            return false;
+        }
+        if (olderStoreUnknownAddress(idx)) {
+            return false;
+        }
+
+        load.forwardingUsed = false;
+        for (int i = 0; i < idx; ++i) {
+            const LSQEntry& older = entries[i];
+            if (older.isLoad || !older.addressReady) {
+                continue;
+            }
+            if (older.address != load.address) {
+                continue;
+            }
+            if (!older.valueReady) {
+                return false;
+            }
+            load.forwardingUsed = true;
+            load.forwardedValue = older.value;
+        }
+        return true;
+    }
+
+    bool canIssueStore(int idx) const {
+        const LSQEntry& st = entries[idx];
+        return !st.isLoad && st.addressReady && st.valueReady && !st.issued && !st.executed;
+    }
+
+    void tryMaterializeAddress(LSQEntry& e) {
+        if (!e.addressReady && e.baseTag == -1) {
+            e.address = e.baseValue + e.offset;
+            e.addressReady = true;
+        }
+    }
+
 public:
     bool has_result = false;
     int result_tag = -1;
     int result_value = 0;
 
-    explicit LoadStoreQueue(int size = 32, int /*latency*/ = 1) : capacity(size) {}
+    explicit LoadStoreQueue(int size = 32, int latency_cycles = 1) : capacity(size), latency(latency_cycles) {}
 
     bool isFull() const {
         return static_cast<int>(entries.size()) >= capacity;
@@ -37,27 +89,31 @@ public:
         return static_cast<int>(entries.size());
     }
 
-    // adds LSQEntry to LSQ which 
-    int addEntry(OpCode op, int robTag) {
+    int addEntry(OpCode op,
+                 int robTag,
+                 int baseTag,
+                 int baseValue,
+                 int offset,
+                 int storeValueTag = -1,
+                 int storeValue = 0,
+                 bool storeValueReady = false) {
         if (isFull()) {
             return -1;
         }
         entries.emplace_back(op == OpCode::LW, robTag);
+        LSQEntry& e = entries.back();
+        e.baseTag = baseTag;
+        e.baseValue = baseValue;
+        e.offset = offset;
+        if (!e.isLoad) {
+            e.storeValueTag = storeValueTag;
+            e.value = storeValue;
+            e.valueReady = storeValueReady;
+        }
+        tryMaterializeAddress(e);
         return static_cast<int>(entries.size()) - 1;
     }
 
-    // returns whether effective address is ready or not. If ready, update entry address.
-    bool readyAddress(int robTag, int address) {
-        int idx = findIndexByRobTag(robTag);
-        if (idx == -1) {
-            return false;
-        }
-        entries[idx].address = address;
-        entries[idx].addressReady = true;
-        return true;    
-    }
-
-    // returns if rob has the value to be stored ready or not
     bool readyStoreValue(int robTag, int value) {
         int idx = findIndexByRobTag(robTag);
         if (idx == -1 || entries[idx].isLoad) {
@@ -65,95 +121,53 @@ public:
         }
         entries[idx].value = value;
         entries[idx].valueReady = true;
+        entries[idx].storeValueTag = -1;
         return true;
     }
 
-    // checks if it is okay to execute the store. ie. address and value is ready, and no pending stores to same address.
-    bool canExecuteStore(int robTag) const {
+    bool canCommitLoad(int robTag) const {
         int idx = findIndexByRobTag(robTag);
-        if (idx == -1 || entries[idx].isLoad) {
+        if (idx == -1) {
             return false;
         }
-        return entries[idx].addressReady && entries[idx].valueReady;
-    }
-
-    // tries executing the load.
-    std::optional<int> tryExecuteLoad(int robTag, const std::vector<int>& memory) {
-        int idx = findIndexByRobTag(robTag);
-        // idx should never be -1 since load should be in LSQ until it is executed, but we check just in case.
-        if (idx == -1) {
-            return std::nullopt;
+        const LSQEntry& load = entries[idx];
+        if (!load.isLoad || !load.executed || load.hasException) {
+            return false;
         }
-
-        LSQEntry& load = entries[idx];
-        // if store instruction, or address not ready, or already executed, cannot execute load.
-        if (!load.isLoad || !load.addressReady || load.executed) {
-            return std::nullopt;
-        }
-
-        // check for older stores with same address. if found, and not ready, cannot execute. if ready, forward the value.
         for (int i = 0; i < idx; ++i) {
             const LSQEntry& older = entries[i];
-            if (older.isLoad || !older.addressReady) {
+            if (older.isLoad) {
                 continue;
             }
-            if (older.address != load.address) {
-                continue;
+            if (!older.addressReady) {
+                return false;
             }
-            if (!older.valueReady) {
-                return std::nullopt;
+            if (load.addressReady && older.address == load.address && !older.valueReady) {
+                return false;
             }
-            load.value = older.value;
-            load.executed = true;
-            return load.value;
         }
-
-        if (load.address < 0 || load.address >= static_cast<int>(memory.size())) {
-            return std::nullopt;
-        }
-
-        load.value = memory[load.address];
-        load.executed = true;
-        return load.value;
-    }
-
-    // tries to find potential store commits. returns if head is store and is ready wrt address and value.
-    std::optional<std::pair<int, int>> getCommittableStore() const {
-        if (entries.empty()) {
-            return std::nullopt;
-        }
-        const LSQEntry& head = entries.front();
-        if (head.isLoad || !head.addressReady || !head.valueReady) {
-            return std::nullopt;
-        }
-        return std::make_pair(head.address, head.value);
-    }
-
-    // commits store to memory if valid.
-    bool commitStoreIfHead(std::vector<int>& memory) {
-        auto store = getCommittableStore();
-        if (!store.has_value()) {
-            return false;
-        }
-        int address = store->first;
-        int value = store->second;
-        if (address < 0 || address >= static_cast<int>(memory.size())) {
-            return false;
-        }
-        memory[address] = value;
-        entries.erase(entries.begin());
         return true;
     }
 
-    bool removeHead() {
-        if (entries.empty()) {
+    bool canCommitStore(int robTag) const {
+        int idx = findIndexByRobTag(robTag);
+        if (idx == -1) {
             return false;
         }
-        entries.erase(entries.begin());
+        const LSQEntry& st = entries[idx];
+        if (st.isLoad || !st.executed || st.hasException) {
+            return false;
+        }
+        for (int i = 0; i < idx; ++i) {
+            const LSQEntry& older = entries[i];
+            if (!older.executed && !older.hasException) {
+                return false;
+            }
+        }
         return true;
     }
 
-    bool removeByRobTag(int robTag) {
+    bool commitLoadByRobTag(int robTag) {
         int idx = findIndexByRobTag(robTag);
         if (idx == -1) {
             return false;
@@ -162,35 +176,104 @@ public:
         return true;
     }
 
-    const LSQEntry* peekHead() const {
-        if (entries.empty()) {
-            return nullptr;
+    bool commitStoreByRobTag(int robTag, std::vector<int>& memory) {
+        int idx = findIndexByRobTag(robTag);
+        if (idx == -1) {
+            return false;
         }
-        return &entries.front();
+        LSQEntry st = entries[idx];
+        int address = st.address;
+        int value = st.value;
+        if (address < 0 || address >= static_cast<int>(memory.size())) {
+            return false;
+        }
+        memory[address] = value;
+        entries.erase(entries.begin() + idx);
+        return true;
     }
 
     void capture(int robTag, int value) {
-        readyStoreValue(robTag, value);
+        for (LSQEntry& e : entries) {
+            if (e.baseTag == robTag) {
+                e.baseTag = -1;
+                e.baseValue = value;
+                tryMaterializeAddress(e);
+            }
+            if (!e.isLoad && e.storeValueTag == robTag) {
+                e.storeValueTag = -1;
+                e.value = value;
+                e.valueReady = true;
+            }
+        }
     }
 
-    // Optional helper for future integration: executes at most one ready load.
     void executeCycle(const std::vector<int>& memory) {
+        completedBroadcasts.clear();
+
+        for (LSQEntry& e : entries) {
+            if (!e.issued || e.executed) {
+                continue;
+            }
+            e.remainingLatency--;
+            if (e.remainingLatency > 0) {
+                continue;
+            }
+            e.issued = false;
+            e.executed = true;
+
+            if (e.address < 0 || e.address >= static_cast<int>(memory.size())) {
+                e.hasException = true;
+                completedBroadcasts.emplace_back(e.robTag, 0, true);
+                continue;
+            }
+
+            if (e.isLoad) {
+                int out = e.forwardingUsed ? e.forwardedValue : memory[e.address];
+                e.value = out;
+                completedBroadcasts.emplace_back(e.robTag, out, false);
+            } else {
+                completedBroadcasts.emplace_back(e.robTag, 0, false);
+            }
+        }
+
+        for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
+            LSQEntry& e = entries[i];
+            tryMaterializeAddress(e);
+            if (e.issued || e.executed) {
+                continue;
+            }
+
+            bool can_issue = e.isLoad ? canIssueLoad(i) : canIssueStore(i);
+            if (!can_issue) {
+                continue;
+            }
+
+            e.issued = true;
+            e.remainingLatency = latency;
+            break;
+        }
+
+        if (!completedBroadcasts.empty()) {
+            auto [tag, val, exc] = completedBroadcasts.back();
+            has_result = true;
+            result_tag = tag;
+            result_value = val;
+        } else {
+            has_result = false;
+            result_tag = -1;
+            result_value = 0;
+        }
+    }
+
+    const std::vector<std::tuple<int, int, bool>>& getCompletedBroadcasts() const {
+        return completedBroadcasts;
+    }
+
+    void flush() {
+        entries.clear();
+        completedBroadcasts.clear();
         has_result = false;
         result_tag = -1;
         result_value = 0;
-
-        for (LSQEntry& e : entries) {
-            if (!e.isLoad || !e.addressReady || e.executed) {
-                continue;
-            }
-            std::optional<int> value = tryExecuteLoad(e.robTag, memory);
-            if (!value.has_value()) {
-                continue;
-            }
-            has_result = true;
-            result_tag = e.robTag;
-            result_value = *value;
-            return;
-        }
     }
 };

@@ -1,6 +1,7 @@
 #include <iostream>
 #include <vector>
 #include "Basics.h"
+#include "BranchPredictor.h"
 #include "RegisterAliasTable.h"
 
 using namespace std;
@@ -27,9 +28,23 @@ public:
         return (tail + 1) % size == head;
     }
 
-    bool isEmpty()
+    bool isEmpty() const
     {
         return head == tail;
+    }
+
+    int getHeadIndex() const
+    {
+        return head;
+    }
+
+    const ROBEntry *peekHeadEntry() const
+    {
+        if (isEmpty())
+        {
+            return nullptr;
+        }
+        return &buffer[head];
     }
 
     bool addEntry(int reg_id, int value, int tag, int pc)
@@ -50,9 +65,21 @@ public:
         {
             return -1;
         }
-        buffer[tail] = ROBEntry(reg_id, value, tail, pc);
+        int allocated = tail;
+        buffer[allocated] = ROBEntry(reg_id, value, allocated, pc);
         tail = (tail + 1) % size;
-        return tail - 1;
+        return allocated;
+    }
+
+    void setEntryMetadata(int rob_id, OpCode op, int imm, int predicted_next_pc)
+    {
+        if (rob_id < 0 || rob_id >= size)
+        {
+            return;
+        }
+        buffer[rob_id].op = op;
+        buffer[rob_id].imm = imm;
+        buffer[rob_id].predicted_next_pc = predicted_next_pc;
     }
 
     bool isEntryReady(int rob_id)
@@ -75,8 +102,9 @@ public:
 
     // TODO: check for branch misredicts -- flush the rob accordingly -- also check for load store operations
     //  If instructioin at head is ready, commit it and update head. UPDATE ONLY 1 INSTRUCTION PER CYCLE.
-    bool commitROB(bool &exception, int &exception_pc)
+    bool commitROB(bool &exception, int &exception_pc, bool &should_flush, int &correct_pc, BranchPredictor &bp)
     {
+        should_flush = false;
         if (isEmpty())
         {
             // cout << "ROB is empty! Cannot commit anything." << endl;
@@ -91,6 +119,24 @@ public:
         }
         if (buffer[head].ready)
         {
+            ROBEntry &entry = buffer[head];
+
+            bool is_cond_branch = (entry.op == OpCode::BEQ || entry.op == OpCode::BNE ||
+                                   entry.op == OpCode::BLT || entry.op == OpCode::BLE);
+            if (is_cond_branch)
+            {
+                bool taken = (entry.value != 0);
+                int actual_target = taken ? (entry.pc + entry.imm) : (entry.pc + 1);
+                bool was_correct = (entry.predicted_next_pc == actual_target);
+                bp.update(entry.pc, actual_target, taken, was_correct);
+
+                if (!was_correct)
+                {
+                    should_flush = true;
+                    correct_pc = actual_target;
+                }
+            }
+
             // Commit the instruction at head
             cout << "Committing instruction with arch reg ID: " << buffer[head].arch_reg_id << " and value: " << buffer[head].value << endl;
             return true;

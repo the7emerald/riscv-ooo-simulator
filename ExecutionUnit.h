@@ -71,6 +71,25 @@ public:
         rs.respondToBroadcast(tag, val);
     };
 
+    void flush()
+    {
+        rs.flush();
+        has_result = false;
+        has_exception = false;
+        result_tag = -1;
+        result_value = 0;
+        has_rs_to_remove = false;
+        rs_id_to_remove = -1;
+        while (!active_entry.empty())
+        {
+            active_entry.pop();
+        }
+        for (int i = 0; i < latency - 1; i++)
+        {
+            active_entry.push(std::make_pair(-1, RSEntry(-1, -1, 0, 0, -1)));
+        }
+    }
+
     void executeCycle()
     {
         //iterate over the queue by popping and then pushing again and print debugging
