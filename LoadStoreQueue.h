@@ -111,6 +111,9 @@ public:
             e.valueReady = storeValueReady;
         }
         tryMaterializeAddress(e);
+        cout<< "Added " << (e.isLoad ? "LOAD" : "STORE") << " entry: ROB tag=" << robTag
+            << ", baseTag=" << baseTag << ", baseValue=" << baseValue << ", offset=" << offset
+            << (e.isLoad ? "" : (", storeValueTag=" + to_string(storeValueTag) + ", storeValue=" + to_string(storeValue))) << endl;
         return static_cast<int>(entries.size()) - 1;
     }
 
@@ -204,17 +207,37 @@ public:
                 e.value = value;
                 e.valueReady = true;
             }
+            cout << "LSQ capture: ROB tag=" << robTag << ", value=" << value << " for entry with ROB tag=" << e.robTag << endl;
         }
     }
 
     void executeCycle(const std::vector<int>& memory) {
         completedBroadcasts.clear();
 
+        for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
+            LSQEntry& e = entries[i];
+            tryMaterializeAddress(e);
+            if (e.issued || e.executed) {
+                continue;
+            }
+
+            bool can_issue = e.isLoad ? canIssueLoad(i) : canIssueStore(i);
+            if (!can_issue) {
+                continue;
+            }
+
+            e.issued = true;
+            e.remainingLatency = latency;
+            break;
+        }
+
         for (LSQEntry& e : entries) {
             if (!e.issued || e.executed) {
                 continue;
             }
             e.remainingLatency--;
+            cout<< "Executing " << (e.isLoad ? "LOAD" : "STORE") << " entry: ROB tag=" << e.robTag
+                << ", remaining latency=" << e.remainingLatency << endl;
             if (e.remainingLatency > 0) {
                 continue;
             }
@@ -234,23 +257,6 @@ public:
             } else {
                 completedBroadcasts.emplace_back(e.robTag, 0, false);
             }
-        }
-
-        for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
-            LSQEntry& e = entries[i];
-            tryMaterializeAddress(e);
-            if (e.issued || e.executed) {
-                continue;
-            }
-
-            bool can_issue = e.isLoad ? canIssueLoad(i) : canIssueStore(i);
-            if (!can_issue) {
-                continue;
-            }
-
-            e.issued = true;
-            e.remainingLatency = latency;
-            break;
         }
 
         if (!completedBroadcasts.empty()) {
