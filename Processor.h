@@ -19,25 +19,28 @@
 class Processor
 {
 public:
+    // Architectural fetch PC and global cycle counter.
     int pc;
     int clock_cycle;
 
-    // pipeline registers
+    // Minimal front-end pipeline latches.
     bool has_fetched_inst = false;
     bool has_decode_inst = false;
     Instruction fetched_inst{};
     Instruction decode_inst{};
+    // Predicted next PC captured alongside each fetched/decoded instruction.
     int fetched_predicted_next_pc = -1;
     int decode_predicted_next_pc = -1;
 
+    // Program instruction memory populated by parser.
     std::vector<Instruction> inst_memory;
 
-    // architectural state (do not change)
+    // Architectural state (assignment-visible state).
     std::vector<int> ARF;    // regFile
     std::vector<int> Memory; // Memory
     bool exception = false;  // exception bit
 
-    // register alias table / reorder buffer
+    // Speculative microarchitectural state.
 
     std::vector<ExecutionUnit> units;
     LoadStoreQueue *lsq;
@@ -54,13 +57,8 @@ public:
         ARF.resize(config.num_regs, 0);
         Memory.resize(config.mem_size, 0);
 
-        // Instantiate Hardware Units
-        // Adder
-        // Multiplier
-        // Divider
-        // Branch Computation
-        // Bitwise Logic
-        // Load-Store Unit
+        // Instantiate hardware structures.
+        // Unit ordering is relied upon by decode's unit_idx mapping.
         rob = new ReorderBuffer(config.rob_size);
         rat = new RegisterAliasTable(config.num_regs, config.rob_size);
         units.emplace_back(UnitType::ADDER, config.add_lat, config.adder_rs_size);
@@ -76,6 +74,7 @@ public:
 
     void flush()
     {
+        // Flush all speculative structures after mispredict/exception.
         rob->flushBuff();
         rat->flushRAT();
         for (auto &unit : units)
@@ -92,6 +91,7 @@ public:
 
     void broadcastOnCDB(const vector<tuple<int, int, bool>> &cdb)
     {
+        // Fan-out CDB results to all consumers: RS, LSQ, ROB.
         for (const auto &broadcast : cdb)
         {
             auto [tag, value, has_exception] = broadcast;
@@ -110,6 +110,7 @@ public:
 
     void stageFetch()
     {
+        // Single-fetch front-end with branch prediction.
         if (has_fetched_inst)
         {
             return;
@@ -124,6 +125,7 @@ public:
         fetched_inst = inst;
         has_fetched_inst = true;
 
+        // Predict next PC for control-flow ops; otherwise fall-through.
         if (inst.op == OpCode::BEQ || inst.op == OpCode::BNE || inst.op == OpCode::BLT || inst.op == OpCode::BLE)
         {
             fetched_predicted_next_pc = bp.predict(inst.pc, inst.imm, inst.op);
@@ -143,6 +145,7 @@ public:
 
     void stageDecode()
     {
+        // Move fetched instruction into decode latch when available.
         if (!has_decode_inst && has_fetched_inst)
         {
             decode_inst = fetched_inst;
@@ -158,6 +161,7 @@ public:
 
         Instruction &inst = decode_inst;
 
+        // Select target execution unit family.
         int unit_idx = -1;
         if (inst.op == OpCode::ADD || inst.op == OpCode::SUB || inst.op == OpCode::ADDI || inst.op == OpCode::SLT ||
             inst.op == OpCode::SLTI)
@@ -185,6 +189,7 @@ public:
         bool is_memory = (inst.op == OpCode::LW || inst.op == OpCode::SW);
         bool needs_rs = !is_memory && (unit_idx != -1);
 
+        // Backpressure checks: ROB + destination RS/LSQ must have space.
         if (rob->isFull())
         {
             return;
@@ -198,12 +203,14 @@ public:
             return;
         }
 
+        // Determine whether this op allocates a destination architectural register.
         bool writes_reg = (inst.op == OpCode::ADD || inst.op == OpCode::SUB || inst.op == OpCode::ADDI || inst.op == OpCode::MUL ||
                            inst.op == OpCode::DIV || inst.op == OpCode::REM || inst.op == OpCode::SLT || inst.op == OpCode::SLTI ||
                    inst.op == OpCode::AND || inst.op == OpCode::OR || inst.op == OpCode::XOR || inst.op == OpCode::ANDI ||
                    inst.op == OpCode::LW ||
                            inst.op == OpCode::ORI || inst.op == OpCode::XORI);
 
+        // Allocate ROB entry first; it becomes the unique destination tag.
         int arch_dest = writes_reg ? inst.dest : -1;
         int rob_id = rob->allocateEntry(arch_dest, 0, inst.pc);
         if (rob_id == -1)
@@ -212,11 +219,14 @@ public:
         }
         rob->setEntryMetadata(rob_id, inst.op, inst.imm, decode_predicted_next_pc);
 
+        // Capture current rename/architectural snapshot used for source lookup.
         std::vector<int> rat_view = rat->getTableSnapshot();
         std::vector<int> reg_view = ARF;
 
         if (inst.op == OpCode::J)
         {
+            // Jump is resolved in front-end (PC already redirected in fetch).
+            // Mark ROB entry ready so it can retire in order.
             if (writes_reg && inst.dest > 0)
             {
                 rat->updateRegMap(inst.dest, rob_id);
@@ -234,6 +244,8 @@ public:
 
         auto materializeReadySource = [&](int arch_reg)
         {
+            // If RAT points to a ready ROB producer, fold value into local snapshot.
+            // This avoids introducing avoidable dependencies in newly dispatched ops.
             if (arch_reg < 0 || arch_reg >= rat_view.size())
             {
                 return;
@@ -251,6 +263,7 @@ public:
 
         if (is_memory)
         {
+            // LSQ dispatch path with per-source tag/value capture.
             auto readSourceTagValue = [&](int arch_reg)
             {
                 int tag = -1;
@@ -284,6 +297,7 @@ public:
                 return;
             }
 
+            // Destination rename update is deferred until successful dispatch.
             if (writes_reg && inst.dest > 0)
             {
                 rat->updateRegMap(inst.dest, rob_id);
@@ -294,6 +308,7 @@ public:
             return;
         }
 
+        // Non-memory ops dispatch through per-unit reservation station.
         bool src2_is_imm = (inst.op == OpCode::ADDI || inst.op == OpCode::SLTI || inst.op == OpCode::ANDI || inst.op == OpCode::ORI || inst.op == OpCode::XORI);
         int rs_slot = units[unit_idx].rs.addEntry(rat_view, reg_view, rob_id, inst.src1, src2_is_imm ? -1 : inst.src2, inst.op, src2_is_imm, inst.imm);
 
@@ -313,6 +328,7 @@ public:
 
     void stageExecuteAndBroadcast(vector<tuple<int, int, bool>> &cdb)
     {
+        // Execute each unit for one cycle and collect produced results.
         for (auto &unit : units)
         {
             unit.executeCycle();
@@ -322,6 +338,7 @@ public:
                 cout << unitTypeToString(unit.name) << " adding to list Broadcasting on CDB with tag: " << unit.result_tag << " and value: " << unit.result_value << " and exception: " << unit.has_exception << "\n";
             }
         }
+        // LSQ executes memory ops and may also contribute CDB results.
         lsq->executeCycle(Memory);
         for (const auto &lsq_broadcast : lsq->getCompletedBroadcasts())
         {
@@ -333,10 +350,12 @@ public:
 
     bool stageCommit()
     {
+        // Commit always targets oldest ROB entry to preserve precise state.
         const ROBEntry *head = rob->peekHeadEntry();
         int head_tag = rob->getHeadIndex();
         if (head != nullptr)
         {
+            // LSQ gate keeps memory commits to preserve ordering semantics.
             if (head->op == OpCode::LW && head->ready)
             {
                 if (!lsq->canCommitLoad(head_tag))
@@ -358,6 +377,7 @@ public:
         bool to_clear = rob->commitROB(exception, pc, should_flush, correct_pc, bp);
         if (should_flush)
         {
+            // Mispredict recovery: clear speculative state and restart from actual target.
             flush();
             pc = correct_pc;
             control_hazard_flush = true;
@@ -366,6 +386,7 @@ public:
 
         if (to_clear && head != nullptr)
         {
+            // Memory side effects are finalized only at retirement.
             if (head->op == OpCode::LW)
             {
                 lsq->commitLoadByRobTag(head_tag);
@@ -384,11 +405,18 @@ public:
 
     bool completed()
     {
+        // Machine is done when no fetchable instructions and no speculative work remains.
         return pc >= inst_memory.size() && !has_fetched_inst && !has_decode_inst && rob->isEmpty();
     }
 
     bool step()
     {
+        // One cycle of Tomasulo-like flow:
+        // 1) Commit oldest ready ROB entry
+        // 2) Advance execution/LSQ and gather CDB payloads
+        // 3) Decode/dispatch next instruction
+        // 4) Fetch next instruction using prediction
+        // 5) Remove RS entries that finished this cycle
         if (completed())
         {
             return false;
@@ -402,6 +430,7 @@ public:
         }
         if (exception)
         {
+            // Precise exception termination: flush speculation and stop simulation.
             flush();
             return false; // stop execution on exception
         }
@@ -429,6 +458,7 @@ public:
 
     void dumpArchitecturalState()
     {
+        // User-facing register + predictor statistics dump.
         std::cout << "\n=== ARCHITECTURAL STATE (CYCLE " << clock_cycle << ") ===\n";
         for (int i = 0; i < ARF.size(); i++)
         {

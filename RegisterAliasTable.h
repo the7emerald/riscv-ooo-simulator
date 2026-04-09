@@ -10,7 +10,9 @@ class RegisterAliasTable{
 private:
     int num_regs;
     int rob_size;
-    vector<int> rat_table; // Maps architectural register ID to ROB tag ID
+    // Maps architectural register ID -> producing ROB tag.
+    // -1 means architectural value is already committed in ARF.
+    vector<int> rat_table;
 
     public:
     RegisterAliasTable(int num_regs, int rob_size) {
@@ -19,7 +21,7 @@ private:
         this->rat_table.resize(num_regs, -1); // Initialize all entries to -1 (indicating no mapping)
     }
 
-    // Update the RAT entry for a given architectural register with the corresponding ROB tag
+    // Mark a register as pending from ROB entry rob_id.
     void updateRegMap(int arch_reg_id, int rob_id) {
         if(arch_reg_id < 0 || arch_reg_id >= num_regs) {
             cout << "Invalid architectural register ID: " << arch_reg_id << endl;
@@ -32,7 +34,8 @@ private:
         rat_table[arch_reg_id] = rob_id;
     }
 
-    // Get the ROB tag for a given architectural register. Returns -1 if there is no mapping.
+    // Query current producer mapping for an architectural register.
+    // Returns -1 if register is not renamed.
     int getROBId(int arch_reg_id) {
         if(arch_reg_id < 0 || arch_reg_id >= num_regs) {
             cout << "Invalid architectural register ID: " << arch_reg_id << endl;
@@ -43,6 +46,7 @@ private:
 
     vector<int> getTableSnapshot()
     {
+        // Snapshot is used during decode to atomically inspect dependencies.
         return rat_table;
     }
 
@@ -55,6 +59,7 @@ private:
     }
 
     void flushRAT() {
+        // On control flush/exception, all speculative mappings are invalidated.
         fill(rat_table.begin(), rat_table.end(), -1); // Reset all entries to -1
     }
 

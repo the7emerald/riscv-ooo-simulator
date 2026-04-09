@@ -9,9 +9,13 @@ using namespace std;
 class ReorderBuffer
 {
 
+    // Circular-buffer pointers. head points to commit candidate.
+    // tail points to next free slot for allocation.
     int head;
     int tail;
     int size;
+
+    // Physical ROB storage.
     vector<ROBEntry> buffer;
 
 public:
@@ -25,6 +29,7 @@ public:
 
     bool isFull()
     {
+        // One-slot-empty policy distinguishes full from empty.
         return (tail + 1) % size == head;
     }
 
@@ -40,6 +45,7 @@ public:
 
     const ROBEntry *peekHeadEntry() const
     {
+        // Non-owning pointer used by Processor to inspect commit candidate.
         if (isEmpty())
         {
             return nullptr;
@@ -61,6 +67,7 @@ public:
 
     int allocateEntry(int reg_id, int value, int pc)
     {
+        // Returns ROB tag on success, -1 if no space.
         if (isFull())
         {
             return -1;
@@ -73,6 +80,7 @@ public:
 
     void setEntryMetadata(int rob_id, OpCode op, int imm, int predicted_next_pc)
     {
+        // Additional metadata is written after decode has interpreted instruction class.
         if (rob_id < 0 || rob_id >= size)
         {
             return;
@@ -100,8 +108,9 @@ public:
         return buffer[rob_id].value;
     }
 
-    // TODO: check for branch misredicts -- flush the rob accordingly -- also check for load store operations
-    //  If instructioin at head is ready, commit it and update head. UPDATE ONLY 1 INSTRUCTION PER CYCLE.
+    // Evaluate whether head entry may commit this cycle.
+    // This method does not mutate head; caller decides when to clear head.
+    // At most one commit is considered per cycle.
     bool commitROB(bool &exception, int &exception_pc, bool &should_flush, int &correct_pc, BranchPredictor &bp)
     {
         should_flush = false;
@@ -112,6 +121,7 @@ public:
         }
         if (buffer[head].raiseException)
         {
+            // Precise exception model: stop at oldest faulting instruction.
             // cout << "Instruction at head has raised an exception! Flushing ROB." << endl;
             exception = true;
             exception_pc = buffer[head].pc;
@@ -125,6 +135,7 @@ public:
                                    entry.op == OpCode::BLT || entry.op == OpCode::BLE);
             if (is_cond_branch)
             {
+                // Resolve branch outcome and update predictor at commit time.
                 bool taken = (entry.value != 0);
                 int actual_target = taken ? (entry.pc + entry.imm) : (entry.pc + 1);
                 bool was_correct = (entry.predicted_next_pc == actual_target);
@@ -132,6 +143,7 @@ public:
 
                 if (!was_correct)
                 {
+                    // Signal global pipeline flush and corrected fetch PC.
                     should_flush = true;
                     correct_pc = actual_target;
                 }
@@ -149,10 +161,13 @@ public:
     {
         if (toClear)
         {
+            // Commit register result to architectural register file.
+            // x0 is intentionally kept immutable by requiring reg id > 0.
             cout << "Clearing head ROB entry (pc: " << buffer[head].pc << ") with arch reg ID: " << buffer[head].arch_reg_id << endl;
             if (buffer[head].arch_reg_id > 0 && buffer[head].arch_reg_id < reg_file.size())
             {
                 reg_file[buffer[head].arch_reg_id] = buffer[head].value;
+                // Clear RAT mapping only if it still points to this committing tag.
                 if (rat->getROBId(buffer[head].arch_reg_id) == head)
                 {
                     rat->unmapRegister(buffer[head].arch_reg_id); // mark as ready in RAT
@@ -165,6 +180,7 @@ public:
     // Update ROB entry after execution is completed.
     void updateEntry(int rob_id, int value, bool has_exception)
     {
+        // Called by CDB consumers when execution result becomes available.
         if (rob_id < 0 || rob_id >= size)
         {
             cout << "Invalid ROB ID! Cannot update entry." << endl;
@@ -177,6 +193,7 @@ public:
 
     void flushBuff()
     {
+        // Drop all speculative state after mispredict/exception.
         head = 0;
         tail = 0;
         buffer.clear();

@@ -2,6 +2,7 @@
 
 namespace
 {
+// Remove leading/trailing whitespace from a line/token.
 std::string trim(const std::string &s)
 {
     const auto first = s.find_first_not_of(" \t\r\n");
@@ -13,6 +14,7 @@ std::string trim(const std::string &s)
     return s.substr(first, last - first + 1);
 }
 
+// Remove trailing '#' comments, then trim the result.
 std::string stripComment(std::string s)
 {
     const auto pos = s.find('#');
@@ -23,6 +25,7 @@ std::string stripComment(std::string s)
     return trim(s);
 }
 
+// Lower-case normalization so opcode parsing is case-insensitive.
 std::string toLower(std::string s)
 {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c)
@@ -30,6 +33,7 @@ std::string toLower(std::string s)
     return s;
 }
 
+// Accept signed/unsigned decimal integer literals.
 bool isNumber(const std::string &s)
 {
     if (s.empty())
@@ -55,6 +59,7 @@ bool isNumber(const std::string &s)
     return true;
 }
 
+// Convert string literal to int and provide contextual error on failure.
 int parseInt(const std::string &s)
 {
     try
@@ -67,6 +72,7 @@ int parseInt(const std::string &s)
     }
 }
 
+// Parse tokens like x0, x1, ..., x31 and range-check against architecture.
 int parseRegister(const std::string &token, int regCount)
 {
     if (token.size() < 2 || (token[0] != 'x' && token[0] != 'X'))
@@ -84,6 +90,10 @@ int parseRegister(const std::string &token, int regCount)
 
 void Processor::loadProgram(const std::string &filename)
 {
+    // Program loading is intentionally two-pass:
+    // pass 1: collect labels + raw instruction text and initialize .data memory,
+    // pass 2: tokenize and translate each instruction into Instruction records.
+
     std::ifstream file(filename);
     if (!file.is_open())
     {
@@ -113,6 +123,8 @@ void Processor::loadProgram(const std::string &filename)
 
         if (line[0] == '.')
         {
+            // Data declaration format: .label: v1, v2, v3 ...
+            // The label stores the base address where this data begins.
             const auto colon = line.find(':');
             if (colon == std::string::npos)
             {
@@ -153,6 +165,8 @@ void Processor::loadProgram(const std::string &filename)
         const auto colon = line.find(':');
         if (colon != std::string::npos)
         {
+            // Code label format: label: instruction
+            // Label points to current instruction index (PC in instruction memory).
             const std::string label = trim(line.substr(0, colon));
             std::string rest = trim(line.substr(colon + 1));
             if (label.empty())
@@ -177,6 +191,7 @@ void Processor::loadProgram(const std::string &filename)
 
     auto resolveMemoryBase = [&](const std::string &token)
     {
+        // Supports either immediate numeric base or symbolic .label reference.
         if (isNumber(token))
         {
             return parseInt(token);
@@ -196,6 +211,8 @@ void Processor::loadProgram(const std::string &filename)
 
     for (const std::string &rawInstLine : programLines)
     {
+        // Canonical tokenization: commas and memory parens are rewritten to spaces,
+        // so forms like "lw x1, .arr(x2)" become regular whitespace-separated tokens.
         std::string normalized = rawInstLine;
         std::replace(normalized.begin(), normalized.end(), ',', ' ');
         std::replace(normalized.begin(), normalized.end(), '(', ' ');
@@ -218,6 +235,7 @@ void Processor::loadProgram(const std::string &filename)
         inst.src1 = -1;
         inst.src2 = -1;
         inst.imm = 0;
+        // PC is assigned as instruction-memory index at insertion time.
         inst.pc = static_cast<int>(inst_memory.size());
 
         const std::string op = toLower(tokens[0]);
@@ -233,6 +251,7 @@ void Processor::loadProgram(const std::string &filename)
         if (op == "add" || op == "sub" || op == "mul" || op == "div" || op == "rem" ||
             op == "slt" || op == "and" || op == "or" || op == "xor")
         {
+            // R-type arithmetic/logic: op rd, rs1, rs2
             require(4);
             inst.op = (op == "add") ? OpCode::ADD : (op == "sub") ? OpCode::SUB
                                                 : (op == "mul")   ? OpCode::MUL
@@ -248,6 +267,7 @@ void Processor::loadProgram(const std::string &filename)
         }
         else if (op == "addi" || op == "slti" || op == "andi" || op == "ori" || op == "xori")
         {
+            // I-type arithmetic/logic: op rd, rs1, imm
             require(4);
             inst.op = (op == "addi") ? OpCode::ADDI : (op == "slti") ? OpCode::SLTI
                                                   : (op == "andi")   ? OpCode::ANDI
@@ -259,6 +279,8 @@ void Processor::loadProgram(const std::string &filename)
         }
         else if (op == "lw" || op == "sw")
         {
+            // Memory form handled as: lw rd, baseLabel(baseReg) / sw rs, baseLabel(baseReg)
+            // Effective address = resolved(baseLabel) + value(baseReg)
             require(4);
             inst.op = (op == "lw") ? OpCode::LW : OpCode::SW;
             const int regA = parseRegister(tokens[1], static_cast<int>(ARF.size()));
@@ -280,6 +302,8 @@ void Processor::loadProgram(const std::string &filename)
         }
         else if (op == "beq" || op == "bne" || op == "blt" || op == "ble")
         {
+            // Branch immediate stores relative displacement from current instruction.
+            // Runtime target = inst.pc + inst.imm.
             require(4);
             inst.op = (op == "beq") ? OpCode::BEQ : (op == "bne") ? OpCode::BNE
                                                 : (op == "blt")   ? OpCode::BLT
@@ -296,6 +320,7 @@ void Processor::loadProgram(const std::string &filename)
         }
         else if (op == "j")
         {
+            // Jump accepts either numeric displacement or code label.
             require(2);
             inst.op = OpCode::J;
             const std::string &label = tokens[1];
@@ -318,6 +343,7 @@ void Processor::loadProgram(const std::string &filename)
             throw std::runtime_error("Unknown opcode: " + tokens[0]);
         }
 
+        // Materialized instruction enters instruction memory in source order.
         inst_memory.push_back(inst);
     }
 }

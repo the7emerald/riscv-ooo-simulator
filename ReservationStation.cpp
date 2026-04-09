@@ -8,8 +8,13 @@ using namespace std;
 class ReservationStation
 {
 private:
+    // Maximum number of in-flight entries this station can hold.
     int size;
+
+    // Active RS entries in arrival order.
     vector<RSEntry> entries;
+
+    // Monotonic ID generator; IDs remain stable even if vector indices shift.
     int cnt = 0;
 
 public:
@@ -24,6 +29,8 @@ public:
         return entries.size() >= size;
     }
 
+    // Insert one decoded micro-op into the station.
+    // Dependencies are captured as either ROB tags (not ready) or values (ready).
     int addEntry(vector<int> &rat, vector<int> &reg_file, int rob_destination, int src1_arch_reg, int src2_arch_reg,
                  OpCode op, bool src2_is_imm = false, int imm = 0)
     {
@@ -33,7 +40,8 @@ public:
             return -1;
         }
         int val1 = -1, val2 = -1;
-        // check rat for tags of src1 and src2.
+        // Check RAT for producer tags of src1 and src2.
+        // If tag is -1, value can be read immediately from architectural view.
         int src1 = -1;
         if (src1_arch_reg >= 0)
         {
@@ -45,6 +53,7 @@ public:
         int src2 = -1;
         if (src2_is_imm)
         {
+            // Immediate operand is always ready.
             val2 = imm;
             src2 = -1;
         }
@@ -62,6 +71,7 @@ public:
         {
             newEntry.A = imm;
         }
+        // Entry becomes executable when both operands are materialized.
         if (src1 == -1 && src2 == -1)
         {
             newEntry.ready = true;
@@ -73,6 +83,7 @@ public:
 
     void respondToBroadcast(int rob_index, int value)
     {
+        // CDB snooping: resolve pending tags that match broadcast producer.
         for(auto &entry : entries)
         {
             if(entry.executing || entry.ready) // skip entries that are currently executing in the EX unit
@@ -97,6 +108,7 @@ public:
 
     pair<int, RSEntry*> getReadyEntryWithIndex()
     {
+        // Oldest-first policy: scan in queue order and select first ready non-executing op.
         for (int i = 0; i < entries.size(); i++)
         {
             if (entries[i].ready && !entries[i].executing) // only consider ready entries that are not currently executing
@@ -107,6 +119,7 @@ public:
 
     void removeRS(int rs_id)
     {
+        // Execution unit requests removal by stable rs_id once result is produced.
         if (rs_id < 0)
             return;
         for (auto it = entries.begin(); it != entries.end(); ++it)
@@ -121,6 +134,7 @@ public:
 
     void flush()
     {
+        // Flush all speculative work on branch mispredict/exception.
         entries.clear();
         cout << "Reservation Station flushed!" << endl;
     }

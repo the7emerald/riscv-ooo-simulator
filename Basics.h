@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 
+// ISA opcodes understood by the parser and scheduler.
 enum class OpCode
 {
     ADD,
@@ -25,6 +26,8 @@ enum class OpCode
     ORI,
     XORI
 };
+
+// Functional unit categories used during decode/dispatch.
 enum class UnitType
 {
     ADDER,
@@ -55,6 +58,7 @@ inline const char *unitTypeToString(UnitType unit)
     return "UNKNOWN_UNIT";
 }
 
+// Debug helper for human-readable traces.
 inline const char *opCodeToString(OpCode op)
 {
     switch (op)
@@ -105,6 +109,7 @@ inline const char *opCodeToString(OpCode op)
     return "UNKNOWN_OPCODE";
 }
 /**
+ * Unit capability mapping (used conceptually by decode):
  * ADDER: ADD, SUB, ADDI
  * MULTIPLIER: MUL
  * DIVIDER: DIV, REM
@@ -113,7 +118,8 @@ inline const char *opCodeToString(OpCode op)
  * LOGIC: SLT, SLTI, AND, OR, XOR, ANDI, ORI, XORI
  */
 
-// dest, src1, src2 store numbers from 0-31, the register IDs.
+// Decoded instruction representation.
+// dest/src1/src2 store architectural register IDs.
 struct Instruction
 {
     OpCode op;
@@ -126,16 +132,19 @@ struct Instruction
 
 struct ProcessorConfig
 {
+    // Architectural capacities.
     int num_regs = 32;
     int rob_size = 64;
     int mem_size = 1024;
 
+    // Execution latencies in cycles.
     int logic_lat = 1;
     int add_lat = 2;
     int mul_lat = 4;
     int div_lat = 5;
     int mem_lat = 4;
 
+    // Reservation station and queue capacities.
     int logic_rs_size = 4;
     int adder_rs_size = 4;
     int mult_rs_size = 2;
@@ -146,16 +155,28 @@ struct ProcessorConfig
 
 struct ROBEntry
 {
-    // valid bit, ready bit, architectural register ID
-    // other fields as required
-    int pc;     // for branch mispredicts and execeptions
-    bool ready; // if value available
-    int value;  // val to store
+    // Program counter of producing instruction.
+    // Needed for branch correction and exception reporting.
+    int pc;
+
+    // Set when execution/LSQ has produced final value or status.
+    bool ready;
+
+    // Result value to commit to ARF (or branch condition value).
+    int value;
+
+    // Destination architectural register (-1 for non-register-writing ops).
     int arch_reg_id;
-    bool raiseException; // if to raise exception
+
+    // Raised by execution/memory on fault.
+    bool raiseException;
+
+    // Commit-time metadata used for control-flow correctness.
     OpCode op;
     int imm;
     int predicted_next_pc;
+
+    // Kept for compatibility/debug; head/tail track logical occupancy.
     bool valid;
 
     ROBEntry(int reg_id, int value, int tag, int pc)
@@ -165,18 +186,23 @@ struct ROBEntry
 
 struct RSEntry
 {
-    // value, tag, ready ... for both operands
-    // other fields as required
+    // Operation and producer tags for operand dependencies.
     OpCode op;
-    int rob_op1; // qi qj
+    int rob_op1; // Tag for operand1 producer, -1 if value_op1 is ready.
     int rob_op2;
-    int value_op1; // vi vj
+
+    // Materialized operand values once ready.
+    int value_op1;
     int value_op2;
-    int rob_destination; // destination ROB entry
-    int rs_id; // stable per-RS unique id, independent of vector index
-    int A; //store the dest address for mem instructions
+
+    // Destination ROB entry and stable RS entry ID.
+    int rob_destination;
+    int rs_id;
+
+    // Scratch/immediate field used by some operations.
+    int A;
     bool ready;
-    bool executing; // if the instruction is currently executing in the EX unit
+    bool executing;
 
     RSEntry(int rob_op1, int rob_op2, int value_op1, int value_op2, int rob_destination)
         : rob_op1(rob_op1), rob_op2(rob_op2), value_op1(value_op1), value_op2(value_op2),
@@ -184,25 +210,36 @@ struct RSEntry
 };
 
 struct LSQEntry {
+    // Queue role: true => load, false => store.
     bool isLoad;
 
+    // Base address dependency/value.
     int baseTag;
     int baseValue;
+
+    // Store data dependency (unused for loads).
     int storeValueTag;
 
+    // Effective address state.
     int offset;
     int address;
     bool addressReady;
 
+    // Store data; for loads this holds loaded/forwarded value.
     int value;
     bool valueReady;
 
+    // ROB bookkeeping and timing status.
     int robTag;
     bool issued;
     bool executed;
     int remainingLatency;
+
+    // Forwarding metadata for load-from-older-store behavior.
     bool forwardingUsed;
     int forwardedValue;
+
+    // Memory fault flag.
     bool hasException;
 
     LSQEntry(bool is_load, int rob_tag)
@@ -213,7 +250,6 @@ struct LSQEntry {
             offset(0),
             address(0),
             addressReady(false),
-            // value pertains only to stores, def values for load.
             value(0),
             valueReady(is_load),
             robTag(rob_tag),

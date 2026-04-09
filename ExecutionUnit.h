@@ -9,22 +9,29 @@
 class ExecutionUnit
 {
 public:
-    // per-unit reservation station
+    // Functional-unit identity and fixed execution latency.
     UnitType name;
     int latency;
 
+    // One-cycle result interface toward CDB.
     bool has_result = false;    // result flag
     bool has_exception = false; // exception flag
     int result_tag = -1;
     int result_value = 0;
+
+    // Deferred removal request for RS entry that just finished.
     bool has_rs_to_remove = false;
     int rs_id_to_remove = -1;
 
+    // Reservation station feeding this unit.
     ReservationStation rs;
 
 private:
+    // Internal latency pipeline.
+    // Pair = <rs_id, entry>. Dummy entries use rs_id = -1.
     std::queue<pair<int, RSEntry>> active_entry;
 
+    // Overflow helpers: compute in wider type and check int32 bounds.
     bool addWillOverflow(int a, int b)
     {
         long long sum = static_cast<long long>(a) + static_cast<long long>(b);
@@ -62,17 +69,20 @@ private:
 public:
     ExecutionUnit(UnitType t, int lat, int rs_size) : name(t), latency(lat), rs(rs_size)
     {
+        // Prime latency pipeline with bubbles.
         for (int i = 0; i < latency - 1; i++)
             active_entry.push(std::make_pair(-1, RSEntry(-1, -1, 0, 0, -1)));
     }
 
     void capture(int tag, int val)
     {
+        // Forward CDB result to waiting RS entries.
         rs.respondToBroadcast(tag, val);
     };
 
     void flush()
     {
+        // Remove all speculative state and refill latency bubbles.
         rs.flush();
         has_result = false;
         has_exception = false;
@@ -92,7 +102,7 @@ public:
 
     void executeCycle()
     {
-        //iterate over the queue by popping and then pushing again and print debugging
+        // Diagnostic printout of currently occupied pipeline stages.
         std::queue<pair<int, RSEntry>> temp_queue;
         while (!active_entry.empty())
         {
@@ -105,10 +115,13 @@ public:
             temp_queue.push(entry);
         }
         active_entry = temp_queue; // restore the original queue after printing
+
+        // Reset one-cycle output signals.
         has_result = false;
         has_exception = false;
         has_rs_to_remove = false;
         rs_id_to_remove = -1;
+
         // Issue the oldest ready entry from this unit's RS.
         auto ready_info = rs.getReadyEntryWithIndex();
         RSEntry *ready = ready_info.second;
@@ -120,8 +133,10 @@ public:
         }
         else
         {
+            // Keep timing model consistent by advancing a bubble.
             active_entry.emplace(-1, RSEntry(-1, -1, 0, 0, -1)); // No ready entry, push a dummy entry to maintain pipeline flow
         }
+
         // Progress one cycle for currently executing instruction.
         if (active_entry.front().first != -1)
         {
@@ -132,6 +147,7 @@ public:
             switch (name)
             {
             case UnitType::ADDER:
+                // Adder unit also serves SUB, SLT/SLTI, and ADDI.
                 if (active_entry.front().second.op == OpCode::ADD || active_entry.front().second.op == OpCode::ADDI)
                 {
                     if (addWillOverflow(a, b))
@@ -166,6 +182,7 @@ public:
                 break;
 
             case UnitType::DIVIDER:
+                // Divide-by-zero maps to exception bit and no valid arithmetic result.
                 if (b == 0)
                 {
                     has_exception = true;
@@ -187,6 +204,7 @@ public:
                 break;
 
             case UnitType::LOGIC:
+                // Includes both register-register and immediate forms.
                 if (active_entry.front().second.op == OpCode::AND || active_entry.front().second.op == OpCode::ANDI)
                     out = a & b;
                 else if (active_entry.front().second.op == OpCode::OR || active_entry.front().second.op == OpCode::ORI)
@@ -196,6 +214,7 @@ public:
                 break;
 
             case UnitType::BRANCH:
+                // Branch unit returns predicate bit (1=taken, 0=not taken).
                 if (active_entry.front().second.op == OpCode::BEQ)
                     out = (a == b) ? 1 : 0;
                 else if (active_entry.front().second.op == OpCode::BNE)
@@ -212,6 +231,7 @@ public:
                 break;
             }
 
+            // Publish result metadata; removal of RS entry is performed later in Processor::step.
             result_tag = active_entry.front().second.rob_destination;
             result_value = out;
             has_result = true;
