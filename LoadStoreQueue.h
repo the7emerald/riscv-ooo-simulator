@@ -223,7 +223,7 @@ public:
 
             bool can_issue = e.isLoad ? canIssueLoad(i) : canIssueStore(i);
             if (!can_issue) {
-                continue;
+                break; // issue in program order, so stop at first that can't issue
             }
 
             e.issued = true;
