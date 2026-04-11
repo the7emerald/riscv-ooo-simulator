@@ -101,20 +101,6 @@ public:
 
     void executeCycle()
     {
-        // Diagnostic printout of currently occupied pipeline stages.
-        std::queue<pair<int, RSEntry>> temp_queue;
-        while (!active_entry.empty())
-        {
-            auto entry = active_entry.front();
-            active_entry.pop();
-            if (entry.first != -1)
-            {
-                cout << unitTypeToString(name) << " currently executing entry with ROB destination: " << entry.second.rob_destination << " and operands: " << entry.second.value_op1 << ", " << entry.second.value_op2 << "\n";
-            }
-            temp_queue.push(entry);
-        }
-        active_entry = temp_queue; // restore the original queue after printing
-
         // Reset one-cycle output signals.
         has_result = false;
         has_exception = false;
@@ -126,7 +112,6 @@ public:
         RSEntry *ready = ready_info.second;
         if (ready != nullptr)
         {
-            cout << unitTypeToString(name) << " started executing instruction with ROB destination: " << ready->rob_destination << " and operands: " << ready->value_op1 << ", " << ready->value_op2 << "\n";
             ready->executing = true;
             active_entry.emplace(ready_info.first, *ready);
         }
@@ -153,7 +138,6 @@ public:
                         has_exception = true;
                     else
                         out = a + b;
-                    cout << unitTypeToString(name) << " result: " << out << endl;
                 }
                 else if (active_entry.front().second.op == OpCode::SUB)
                 {
@@ -161,12 +145,10 @@ public:
                         has_exception = true;
                     else
                         out = a - b;
-                    cout << unitTypeToString(name) << " result: " << out << endl;
                 }
                 else if (active_entry.front().second.op == OpCode::SLT || active_entry.front().second.op == OpCode::SLTI)
                 {
                     out = (a < b) ? 1 : 0;
-                    cout << unitTypeToString(name) << " result: " << out << endl;
                 }
                 break;
 

@@ -95,7 +95,6 @@ public:
         for (const auto &broadcast : cdb)
         {
             auto [tag, value, has_exception] = broadcast;
-            cout << "Broadcasting on CDB with tag: " << tag << " and value: " << value << " and exception: " << has_exception << "\n";
             // Broadcast to reservation stations
             for (auto &unit : units)
             {
@@ -121,7 +120,6 @@ public:
         }
 
         Instruction inst = inst_memory[pc];
-        cout << "Fetched instruction at PC: " << pc << " with opcode: " << opCodeToString(inst.op) << "\n";
         fetched_inst = inst;
         has_fetched_inst = true;
 
@@ -304,7 +302,6 @@ public:
             }
 
             has_decode_inst = false;
-            cout << "Decoded instruction at PC: " << inst.pc << " and dispatched to LSQ with ROB ID: " << rob_id << "\n";
             return;
         }
 
@@ -323,7 +320,6 @@ public:
         }
 
         has_decode_inst = false;
-        cout << "Decoded instruction at PC: " << inst.pc << " and dispatched to " << unitTypeToString(units[unit_idx].name) << " with ROB ID: " << rob_id << "\n";
     };
 
     void stageExecuteAndBroadcast(vector<tuple<int, int, bool>> &cdb)
@@ -335,7 +331,6 @@ public:
             if (unit.has_result)
             {
                 cdb.emplace_back(unit.result_tag, unit.result_value, unit.has_exception);
-                cout << unitTypeToString(unit.name) << " adding to list Broadcasting on CDB with tag: " << unit.result_tag << " and value: " << unit.result_value << " and exception: " << unit.has_exception << "\n";
             }
         }
         // LSQ executes memory ops and may also contribute CDB results.
@@ -343,8 +338,6 @@ public:
         for (const auto &lsq_broadcast : lsq->getCompletedBroadcasts())
         {
             cdb.push_back(lsq_broadcast);
-            auto [tag, value, has_exception] = lsq_broadcast;
-            cout << "LSQ adding to list Broadcasting on CDB with tag: " << tag << " and value: " << value << " and exception: " << has_exception << "\n";
         }
     };
 

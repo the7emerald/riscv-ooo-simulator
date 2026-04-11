@@ -104,13 +104,11 @@ public:
         should_flush = false;
         if (isEmpty())
         {
-            // cout << "ROB is empty! Cannot commit anything." << endl;
             return false;
         }
         if (buffer[head].raiseException)
         {
             // Precise exception model: stop at oldest faulting instruction.
-            // cout << "Instruction at head has raised an exception! Flushing ROB." << endl;
             exception = true;
             exception_pc = buffer[head].pc;
             return false; // signal to flush the ROB
@@ -136,12 +134,8 @@ public:
                     correct_pc = actual_target;
                 }
             }
-
-            // Commit the instruction at head
-            cout << "Committing instruction with arch reg ID: " << buffer[head].arch_reg_id << " and value: " << buffer[head].value << endl;
             return true;
         }
-        // cout << "Instruction at head is not ready! Cannot commit." << endl;
         return false;
     }
 
@@ -151,7 +145,6 @@ public:
         {
             // Commit register result to architectural register file.
             // x0 is intentionally kept immutable by requiring reg id > 0.
-            cout << "Clearing head ROB entry (pc: " << buffer[head].pc << ") with arch reg ID: " << buffer[head].arch_reg_id << endl;
             if (buffer[head].arch_reg_id > 0 && buffer[head].arch_reg_id < reg_file.size())
             {
                 reg_file[buffer[head].arch_reg_id] = buffer[head].value;
@@ -171,7 +164,7 @@ public:
         // Called by CDB consumers when execution result becomes available.
         if (rob_id < 0 || rob_id >= size)
         {
-            cout << "Invalid ROB ID! Cannot update entry." << endl;
+            cerr << "Invalid ROB ID! Cannot update entry." << endl;
             return;
         }
         buffer[rob_id].value = value;
@@ -186,6 +179,5 @@ public:
         tail = 0;
         buffer.clear();
         buffer.resize(size, ROBEntry(-1, -1, -1, -1));
-        cout << "ROB flushed!" << endl;
     }
 };

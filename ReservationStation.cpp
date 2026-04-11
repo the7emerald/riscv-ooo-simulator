@@ -36,7 +36,6 @@ public:
     {
         if (isFull())
         {
-            cout << "Reservation Station is full! Cannot add entry." << endl;
             return -1;
         }
         int val1 = -1, val2 = -1;
@@ -73,7 +72,6 @@ public:
             newEntry.ready = true;
         }
         entries.push_back(newEntry);
-        cout<< "Added entry to RS with ROB destination: " << rob_destination << ", rs_id: " << newEntry.rs_id << ", src1 tag: " << src1 << ", src1 value: " << val1 << ", src2 tag: " << src2 << ", src2 value: " << val2<< " ready: " << newEntry.ready << "\n";
         return newEntry.rs_id;
     }
 
@@ -98,7 +96,6 @@ public:
             {
                 entry.ready = true; // mark entry as ready if both operands are ready
             }
-            cout<< "RS entry with ROB destination: " << entry.rob_destination << " updated with broadcast. src1 tag: " << entry.rob_op1 << ", src1 value: " << entry.value_op1 << ", src2 tag: " << entry.rob_op2 << ", src2 value: " << entry.value_op2 << "\n";
         }
     }
 
@@ -132,6 +129,5 @@ public:
     {
         // Flush all speculative work on branch mispredict/exception.
         entries.clear();
-        cout << "Reservation Station flushed!" << endl;
     }
 };

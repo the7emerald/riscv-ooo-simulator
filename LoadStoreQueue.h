@@ -109,9 +109,6 @@ public:
             e.valueReady = storeValueReady;
         }
         tryMaterializeAddress(e);
-        cout<< "Added " << (e.isLoad ? "LOAD" : "STORE") << " entry: ROB tag=" << robTag
-            << ", baseTag=" << baseTag << ", baseValue=" << baseValue << ", offset=" << offset
-            << (e.isLoad ? "" : (", storeValueTag=" + to_string(storeValueTag) + ", storeValue=" + to_string(storeValue))) << endl;
         return static_cast<int>(entries.size()) - 1;
     }
 
@@ -199,7 +196,6 @@ public:
                 e.value = value;
                 e.valueReady = true;
             }
-            cout << "LSQ capture: ROB tag=" << robTag << ", value=" << value << " for entry with ROB tag=" << e.robTag << endl;
         }
     }
 
@@ -230,8 +226,6 @@ public:
                 continue;
             }
             e.remainingLatency--;
-            cout<< "Executing " << (e.isLoad ? "LOAD" : "STORE") << " entry: ROB tag=" << e.robTag
-                << ", remaining latency=" << e.remainingLatency << endl;
             if (e.remainingLatency > 0) {
                 continue;
             }

@@ -22,11 +22,11 @@ private:
     // Mark a register as pending from ROB entry rob_id.
     void updateRegMap(int arch_reg_id, int rob_id) {
         if(arch_reg_id < 0 || arch_reg_id >= num_regs) {
-            std::cout << "Invalid architectural register ID: " << arch_reg_id << std::endl;
+            std::cerr << "Invalid architectural register ID: " << arch_reg_id << std::endl;
             return;
         }
         if(rob_id < 0 || rob_id >= rob_size) {
-            std::cout << "Invalid ROB tag ID: " << rob_id << std::endl;
+            std::cerr << "Invalid ROB tag ID: " << rob_id << std::endl;
             return;
         }
         rat_table[arch_reg_id] = rob_id;
@@ -36,7 +36,7 @@ private:
     // Returns -1 if register is not renamed.
     int getROBId(int arch_reg_id) {
         if(arch_reg_id < 0 || arch_reg_id >= num_regs) {
-            std::cout << "Invalid architectural register ID: " << arch_reg_id << std::endl;
+            std::cerr << "Invalid architectural register ID: " << arch_reg_id << std::endl;
             return -1;
         }
         return rat_table[arch_reg_id];
@@ -50,7 +50,7 @@ private:
 
     void unmapRegister(int arch_reg_id) {
         if(arch_reg_id < 0 || arch_reg_id >= num_regs) {
-            std::cout << "Invalid architectural register ID: " << arch_reg_id << std::endl;
+            std::cerr << "Invalid architectural register ID: " << arch_reg_id << std::endl;
             return;
         }
         rat_table[arch_reg_id] = -1; // Unmap the register by setting it back to -1
