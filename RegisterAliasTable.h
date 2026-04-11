@@ -3,8 +3,6 @@
 #include <vector>
 #include "Basics.h"
 
-using namespace std;
-
 class RegisterAliasTable{
 
 private:
@@ -12,7 +10,7 @@ private:
     int rob_size;
     // Maps architectural register ID -> producing ROB tag.
     // -1 means architectural value is already committed in ARF.
-    vector<int> rat_table;
+    std::vector<int> rat_table;
 
     public:
     RegisterAliasTable(int num_regs, int rob_size) {
@@ -24,11 +22,11 @@ private:
     // Mark a register as pending from ROB entry rob_id.
     void updateRegMap(int arch_reg_id, int rob_id) {
         if(arch_reg_id < 0 || arch_reg_id >= num_regs) {
-            cout << "Invalid architectural register ID: " << arch_reg_id << endl;
+            std::cout << "Invalid architectural register ID: " << arch_reg_id << std::endl;
             return;
         }
         if(rob_id < 0 || rob_id >= rob_size) {
-            cout << "Invalid ROB tag ID: " << rob_id << endl;
+            std::cout << "Invalid ROB tag ID: " << rob_id << std::endl;
             return;
         }
         rat_table[arch_reg_id] = rob_id;
@@ -38,13 +36,13 @@ private:
     // Returns -1 if register is not renamed.
     int getROBId(int arch_reg_id) {
         if(arch_reg_id < 0 || arch_reg_id >= num_regs) {
-            cout << "Invalid architectural register ID: " << arch_reg_id << endl;
+            std::cout << "Invalid architectural register ID: " << arch_reg_id << std::endl;
             return -1;
         }
         return rat_table[arch_reg_id];
     }
 
-    vector<int> getTableSnapshot()
+    std::vector<int> getTableSnapshot()
     {
         // Snapshot is used during decode to atomically inspect dependencies.
         return rat_table;
@@ -52,7 +50,7 @@ private:
 
     void unmapRegister(int arch_reg_id) {
         if(arch_reg_id < 0 || arch_reg_id >= num_regs) {
-            cout << "Invalid architectural register ID: " << arch_reg_id << endl;
+            std::cout << "Invalid architectural register ID: " << arch_reg_id << std::endl;
             return;
         }
         rat_table[arch_reg_id] = -1; // Unmap the register by setting it back to -1

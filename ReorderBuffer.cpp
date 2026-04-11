@@ -53,18 +53,6 @@ public:
         return &buffer[head];
     }
 
-    bool addEntry(int reg_id, int value, int tag, int pc)
-    {
-        if (isFull())
-        {
-            cout << "ROB is full! Cannot add entry." << endl;
-            return false;
-        }
-        tail = (tail + 1) % size;
-        buffer[tail] = ROBEntry(reg_id, value, tag, pc);
-        return true;
-    }
-
     int allocateEntry(int reg_id, int value, int pc)
     {
         // Returns ROB tag on success, -1 if no space.

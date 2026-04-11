@@ -67,10 +67,6 @@ public:
         RSEntry newEntry = RSEntry(src1, src2, val1, val2, rob_destination);
         newEntry.op = op;
         newEntry.rs_id = cnt++;
-        if (src2_is_imm)
-        {
-            newEntry.A = imm;
-        }
         // Entry becomes executable when both operands are materialized.
         if (src1 == -1 && src2 == -1)
         {

@@ -1,6 +1,5 @@
 #pragma once
 #include <vector>
-#include <optional>
 #include <tuple>
 #include "Basics.h"
 
@@ -81,22 +80,10 @@ private:
     }
 
 public:
-    bool has_result = false;
-    int result_tag = -1;
-    int result_value = 0;
-
     explicit LoadStoreQueue(int size = 32, int latency_cycles = 1) : capacity(size), latency(latency_cycles) {}
 
     bool isFull() const {
         return static_cast<int>(entries.size()) >= capacity;
-    }
-
-    bool isEmpty() const {
-        return entries.empty();
-    }
-
-    int size() const {
-        return static_cast<int>(entries.size());
     }
 
     int addEntry(OpCode op,
@@ -126,18 +113,6 @@ public:
             << ", baseTag=" << baseTag << ", baseValue=" << baseValue << ", offset=" << offset
             << (e.isLoad ? "" : (", storeValueTag=" + to_string(storeValueTag) + ", storeValue=" + to_string(storeValue))) << endl;
         return static_cast<int>(entries.size()) - 1;
-    }
-
-    bool readyStoreValue(int robTag, int value) {
-        // Optional helper: attach store data by ROB tag.
-        int idx = findIndexByRobTag(robTag);
-        if (idx == -1 || entries[idx].isLoad) {
-            return false;
-        }
-        entries[idx].value = value;
-        entries[idx].valueReady = true;
-        entries[idx].storeValueTag = -1;
-        return true;
     }
 
     bool canCommitLoad(int robTag) const {
@@ -281,16 +256,6 @@ public:
             }
         }
 
-        if (!completedBroadcasts.empty()) {
-            auto [tag, val, exc] = completedBroadcasts.back();
-            has_result = true;
-            result_tag = tag;
-            result_value = val;
-        } else {
-            has_result = false;
-            result_tag = -1;
-            result_value = 0;
-        }
     }
 
     const std::vector<std::tuple<int, int, bool>>& getCompletedBroadcasts() const {
@@ -301,8 +266,5 @@ public:
         // Flush all speculative memory operations.
         entries.clear();
         completedBroadcasts.clear();
-        has_result = false;
-        result_tag = -1;
-        result_value = 0;
     }
 };
