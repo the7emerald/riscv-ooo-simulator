@@ -1,6 +1,7 @@
 #include "Processor.h"
 
 #include <iomanip>
+#include <iostream>
 #include <stdexcept>
 
 Processor::Processor(ProcessorConfig &config)

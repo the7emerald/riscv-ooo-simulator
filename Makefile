@@ -26,7 +26,7 @@ endif
 # This target compiles your files with the provided main file.
 compile:
 	@echo "Compiling simulator:"
-	$(CXX) $(CXXFLAGS) $(FILE) Parser.cpp Processor.cpp ReorderBuffer.cpp ReservationStation.cpp ExecutionUnit.cpp LoadStoreQueue.cpp -o $(BIN)
+	$(CXX) $(CXXFLAGS) $(FILE) Parser.cpp Processor.cpp ReorderBuffer.cpp ReservationStation.cpp ExecutionUnit.cpp LoadStoreQueue.cpp BranchPredictor.cpp RegisterAliasTable.cpp Basics.cpp -o $(BIN)
 	@echo "Build successful, '$(BIN)' created."
 
 # ==========================================
