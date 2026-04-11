@@ -100,6 +100,9 @@ void Processor::loadProgram(const std::string &filename)
         throw std::runtime_error("Failed to open program file");
     }
 
+    // Reset Processor state before loading new program.
+    // This could be done in constructor, but keeping it in loadProgram allows running
+    // multiple programs on the same processor.
     inst_memory.clear();
     std::fill(Memory.begin(), Memory.end(), 0);
     pc = 0;
@@ -116,11 +119,7 @@ void Processor::loadProgram(const std::string &filename)
     while (std::getline(file, rawLine))
     {
         std::string line = stripComment(rawLine);
-        if (line.empty())
-        {
-            continue;
-        }
-
+        if (line.empty()) continue;
         if (line[0] == '.')
         {
             // Data declaration format: .label: v1, v2, v3 ...

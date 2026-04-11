@@ -351,13 +351,19 @@ public:
     bool stageCommit()
     {
         // Commit always targets oldest ROB entry to preserve precise state.
+        // Only one ROB entry commited per cycle.
         const ROBEntry *head = rob->peekHeadEntry();
         int head_tag = rob->getHeadIndex();
         if (head != nullptr)
         {
+            // handle memory operations first at commit time.
             // LSQ gate keeps memory commits to preserve ordering semantics.
             if (head->op == OpCode::LW && head->ready)
             {
+                // checks in lsq to see if lw can be committed.
+                // it shouold not have any older store which is still in lsq
+                // if older store present, then it should not have unknown mem add
+                // if it has known mem add, then it should have value ready.
                 if (!lsq->canCommitLoad(head_tag))
                 {
                     return false;

@@ -41,7 +41,7 @@ int main(int argc, char* argv[]) {
     // Internally it performs: commit -> execute/broadcast -> decode -> fetch.
     // Returns false when machine has finished or must stop on exception.
     while (cpu.step()) {
-        cpu.dumpArchitecturalState();
+        // cpu.dumpArchitecturalState(); (Debug statement to print state every cycle in case wrong output is recieved.)
         cycle_count++;
         if (max_cycles != -1 && cycle_count == max_cycles) {
             cout << "\n[!] Execution halted at cycle limit: " << max_cycles << "\n";

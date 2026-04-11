@@ -186,3 +186,279 @@ Once compiled and preprocessed, the auto-grader will execute your simulator usin
 ./main <filename.s> [additional_args...]
 ```
 We will pass this `filename.s` as argument to the `Processor::loadProgram()` function. You do not have to write any `main()` function or worry about any command line argument handling.
+
+<br>
+
+___
+___
+
+<br>
+
+# README for the Processor Simulator
+
+## Running Logic
+On execution, the `main` function will create an instance of the `Processor` class and call the `loadProgram()` method with the preprocessed assembly file as an argument. 
+### loadProgram()
+
+`loadProgram()` performs a two-pass parse. In pass 1, it strips comments/whitespace, records code labels, fills memory labels and data into `Memory`, and stores clean instruction lines.
+In pass 2, each normalized line is converted into an `Instruction` object and pushed into `inst_memory`.
+The key PC relation is: `inst.pc` is assigned as `inst_memory.size()` at insertion, so every instruction carries its own static PC equal to its index in `inst_memory`.
+At runtime, `Processor::pc` is the dynamic fetch pointer, while each instruction's stored `inst.pc` is used for branch target computation (`pc + imm`), ROB metadata, prediction checks, and precise exceptions.
+
+## Program Flow from `main()` to Pipeline
+
+### 1) `main()` flow
+
+1. Parse CLI arguments: required program file, optional `-cycles N`.
+2. Build `ProcessorConfig`, construct `Processor`.
+3. Call `cpu.loadProgram(file)`.
+4. Repeatedly call `cpu.step()` (one cycle per call).
+5. Dump architectural state every cycle and stop on completion/exception/cycle-limit.
+
+### 2) Why `step()` runs in this exact order
+
+In `Processor::step()`, the order is:
+
+1. `stageCommit()`
+2. `stageExecuteAndBroadcast(cdb)`
+3. `stageDecode()`
+4. `stageFetch()`
+5. RS removal for finished unit entries
+6. `rob->clearHeadROB(toClear, ARF, rat)`
+7. `broadcastOnCDB(cdb)`
+
+This order is intentional and should be preserved.
+
+1. `Commit` must be first because commit checks the ROB head (oldest instruction), including branch correctness and precise exception behavior before allowing new speculative front-end work.
+2. ROB branch correctness check must happen before fetch, because if the head branch is wrong, we must flush and redirect `pc` before fetching another instruction.
+3. Execute then decode/fetch models one-cycle staging: results produced in execute are broadcast at end-of-cycle, so decode this cycle does not consume them combinationally.
+
+If the order is changed, behavior changes:
+
+1. If fetch runs before commit, a mispredicted branch at ROB head can allow one more wrong-path fetch/decode before flush.
+2. If decode runs before commit flush decisions, we may allocate ROB/RS/LSQ entries for instructions that must be squashed immediately.
+3. If broadcast is made visible too early (before decode decisions), decode can observe same-cycle values, changing timing and dependency behavior vs. your current model.
+
+### 3) Important stress point: what if commit runs after execute?
+
+This is exactly the case to avoid in your current design.
+
+1. Suppose the ROB head is a branch whose actual outcome is known and indicates misprediction.
+2. If execute/decode/fetch happen first and commit happens later, younger wrong-path work can be issued in the same cycle.
+3. Those younger instructions may enter RS/LSQ/ROB and may even execute enough to produce CDB writes before the flush is recognized.
+4. Commit-first avoids this by detecting the flush condition early and short-circuiting the rest of the cycle (`control_hazard_flush` path).
+
+In short: **running commit after execute increases wrong-path speculative pollution in the same cycle and complicates precise control recovery.**
+
+### 4) Why ROB head clear and CDB fanout happen after staging
+
+In your code, `toClear` is computed at cycle start, but actual head-clear is done later (`clearHeadROB`) and CDB is also applied at the end (`broadcastOnCDB`).
+
+This gives a clean cycle boundary:
+
+1. Stage decisions are made from a stable beginning-of-cycle snapshot.
+2. Architectural writes (ARF/RAT unmap by commit clear) happen only after this cycle's execute/decode/fetch work is staged.
+3. CDB updates to RS/LSQ/ROB are visible for the next cycle's decisions, preventing same-cycle feedback loops.
+
+## Core Structures (Detailed)
+
+### Reorder Buffer (ROB)
+
+Purpose: enforce in-order retirement, precise exceptions, and commit-time branch validation.
+
+Key storage:
+
+1. Circular buffer (`buffer`) with `head` (commit candidate) and `tail` (next allocation).
+2. One-slot-empty full policy (`(tail+1)%size == head`).
+
+`ROBEntry` attributes and role:
+
+1. `pc`: original instruction PC for exception/branch correction.
+2. `ready`: result/status is available from execution/LSQ.
+3. `value`: produced value (or branch predicate bit).
+4. `arch_reg_id`: architectural destination register (`-1` for no register write).
+5. `raiseException`: set by execution/LSQ, consumed at commit for precise exception.
+6. `op`, `imm`, `predicted_next_pc`: commit-time branch validation metadata.
+7. `valid`: compatibility/debug marker.
+
+Important methods:
+
+1. `allocateEntry(...)`: reserves a tag used by RAT/RS/LSQ.
+2. `updateEntry(tag, value, exception)`: CDB/LSQ marks entry ready.
+3. `commitROB(...)`: decides commit vs flush/exception signal (does not clear head itself).
+4. `clearHeadROB(...)`: performs architectural register writeback and RAT unmap if mapping still points to head tag.
+5. `flushBuff()`: clears speculative ROB state.
+
+### Load Store Queue (LSQ)
+
+Purpose: enforce in-order memory issue semantics, forwarding, and commit-time memory safety.
+
+Queue behavior:
+
+1. Entries are inserted in program order.
+2. Issue is in order: first blocked memory op stalls younger memory issue.
+3. Load/store completion broadcasts ROB-tagged results/status.
+4. Actual store write to `Memory` occurs only at commit.
+
+`LSQEntry` attributes and role:
+
+1. `isLoad`: load vs store kind.
+2. `baseTag`, `baseValue`: effective-address base dependency/value.
+3. `storeValueTag`: pending store-data dependency.
+4. `offset`, `address`, `addressReady`: effective address construction state.
+5. `value`, `valueReady`: load result or store data readiness.
+6. `robTag`: owning ROB tag.
+7. `issued`, `executed`, `remainingLatency`: timing pipeline state.
+8. `forwardingUsed`, `forwardedValue`: load-from-older-store forwarding metadata.
+9. `hasException`: memory fault flag (out-of-bounds).
+
+### Register Alias Table (RAT)
+
+Purpose: rename architectural registers to latest in-flight ROB producer.
+
+State:
+
+1. `rat_table[arch_reg] = rob_tag`.
+2. `-1` means architectural register is currently committed and directly readable from `ARF`.
+
+Key behavior:
+
+1. Decode updates mapping for destination registers.
+2. Commit clears mapping only if the committing tag is still the latest producer.
+3. Flush resets all mappings to `-1`.
+
+### Reservation Stations (RS, per Execution Unit)
+
+Purpose: hold renamed ops until operands are ready, then issue oldest-ready op to that unit.
+
+`RSEntry` attributes and role:
+
+1. `op`: operation class.
+2. `rob_op1`, `rob_op2`: operand producer tags (`-1` means value ready).
+3. `value_op1`, `value_op2`: materialized operands.
+4. `rob_destination`: destination ROB tag.
+5. `rs_id`: stable entry id used for deferred removal.
+6. `A`: scratch/immediate field.
+7. `ready`, `executing`: scheduling state.
+
+Key behavior:
+
+1. On insert, RAT snapshot determines per-source tag/value.
+2. CDB broadcast resolves matching tags (`respondToBroadcast`).
+3. Unit picks oldest ready non-executing entry (`getReadyEntryWithIndex`).
+4. Entry is removed only after result production is staged.
+
+### Stall handling style in this codebase
+
+Most stalls are implemented by early `return` without mutating further stage state:
+
+1. Decode returns if ROB full, target RS full, or LSQ full.
+2. Commit returns if LSQ says head memory op cannot safely commit.
+3. Fetch returns if front-end latch occupied or `pc` out of range.
+4. LSQ issue loop stops (`break`) at first blocked in-order candidate.
+
+This makes stalls explicit and easy to reason about for viva discussion.
+
+## Stage Logic Deep Dive
+
+### Commit Logic
+
+`stageCommit()` inspects ROB head and enforces memory/control correctness before architectural updates.
+
+Memory-specific handling at ROB head:
+
+1. `LW` head: requires `head->ready` and `lsq->canCommitLoad(head_tag)`.
+2. `SW` head: requires `head->ready` and `lsq->canCommitStore(head_tag)`.
+3. If LSQ commit condition fails, commit stage stalls (`return false`).
+
+What prevents `lw/sw` from executing/retiring?
+
+1. Execution-side (LSQ issue): unresolved base tag/address, unresolved store-data (for store), unknown older store address (for load), unresolved same-address older store value (for load).
+2. Commit-side: `executed==false`, memory fault (`hasException`), or unresolved ordering constraints in older LSQ entries.
+
+`commitROB(...)` decision behavior:
+
+1. If ROB empty: no commit.
+2. If head `raiseException`: set processor exception info (precise fault at head PC), no commit.
+3. If head ready and branch: compute actual target (`taken ? pc+imm : pc+1`), compare with `predicted_next_pc`, update predictor.
+4. If branch was wrong: signal `should_flush=true` and corrected `pc`.
+5. If head ready and no blocking condition: return `to_clear=true`.
+
+When flush is requested, `Processor::flush()` clears ROB, RAT, all unit RS state, LSQ, and front-end latches. This is why we say commit controls whether speculative state survives.
+
+For memory retire actions after `to_clear`:
+
+1. `LW`: `lsq->commitLoadByRobTag(head_tag)` just removes LSQ entry (value already went to ROB through CDB).
+2. `SW`: `lsq->commitStoreByRobTag(head_tag, Memory)` performs actual architectural memory write.
+
+### Execute and Broadcast
+
+`stageExecuteAndBroadcast(cdb)` advances each execution unit and LSQ by one cycle and accumulates all completed results in `cdb`.
+
+Execution unit timing model:
+
+1. Each unit has fixed `latency` and an internal queue pre-filled with `latency-1` bubbles.
+2. A ready RS entry is marked executing and inserted into this queue.
+3. Effectively, the op spends `n-1` cycles in pipeline delay and computes/publishes on the final cycle.
+4. Arithmetic exceptions (overflow/div-by-zero, etc.) are raised with the produced ROB tag.
+
+If a unit/LSQ completes, it contributes `(rob_tag, value, has_exception)` to CDB payload.
+
+### CDB behavior in your implementation
+
+`broadcastOnCDB(cdb)` loops over every broadcast and fans out to all consumers:
+
+1. All execution units call `capture(tag, value)` so their RS entries can resolve operands.
+2. LSQ calls `capture(tag, value)` to resolve base/store-data dependencies.
+3. ROB calls `updateEntry(tag, value, has_exception)` to mark instruction ready/exception.
+
+This is exactly the central bus mental model to remember for viva: one broadcast updates every waiting structure for that tag.
+
+### Decode (long-form flow)
+
+Decode first moves fetched instruction into decode latch (if needed), then processes one decode candidate.
+
+1. Select destination execution unit class based on opcode (`ADDER`, `MULTIPLIER`, `DIVIDER`, `LOGIC`, `BRANCH`, or LSQ for `LW/SW`).
+2. Check capacity constraints before allocation:
+3. ROB must have space for every instruction.
+4. Target RS must have space for non-memory ops.
+5. LSQ must have space for memory ops.
+6. If any required structure is full, decode stalls by returning immediately.
+7. Allocate ROB entry first and use returned ROB tag as the destination tag for downstream structures.
+8. Save branch metadata in ROB (`op`, `imm`, `predicted_next_pc`) for commit-time validation.
+9. Build RAT and ARF snapshots; if a source RAT tag points to an already-ready ROB entry, materialize value immediately (dependency folding optimization in your code).
+
+`J` handling is intentionally different:
+
+1. Jump PC redirection is already done in fetch.
+2. Decode allocates ROB entry so in-order retirement is still preserved.
+3. It marks that ROB entry ready directly and returns (no RS/LSQ dispatch).
+
+Dispatch path after that:
+
+1. For `LW/SW`, create LSQ entry with base/store dependency tags/values.
+2. For non-memory ops, create RS entry with source tags/values.
+3. For register-writing ops (`dest > 0`), update RAT mapping to this ROB tag only after successful dispatch.
+4. Clear decode latch when dispatch succeeds.
+
+### Fetch
+
+Fetch is simple and single-width:
+
+1. If fetch latch is occupied, stall.
+2. If `pc` out of instruction memory range, no fetch.
+3. Read `inst_memory[pc]`, set fetch latch.
+4. Predict next PC for conditional branches via branch predictor.
+5. For `j`, unconditionally set next `pc = inst.pc + imm`.
+6. For non-control ops, next `pc = inst.pc + 1`.
+7. Store predicted next PC with fetched instruction so commit can later verify correctness.
+
+## Quick Summary
+
+1. Every instruction gets ROB entry; commit is the only path to architectural state change.
+2. PC has two roles: dynamic fetch `Processor::pc` and per-instruction static `inst.pc`.
+3. Commit-first is critical for precise control/exception behavior and to avoid wrong-path same-cycle pollution.
+4. LSQ enforces in-order memory issue/commit and supports load forwarding from older stores.
+5. CDB is the dependency wakeup backbone: RS + LSQ + ROB all listen to it.
+
+
