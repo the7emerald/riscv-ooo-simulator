@@ -114,7 +114,7 @@ public:
         {
             return;
         }
-        if (pc < 0 || pc >= inst_memory.size())
+        if (pc < 0 || static_cast<size_t>(pc) >= inst_memory.size())
         {
             return;
         }
@@ -244,7 +244,7 @@ public:
         {
             // If RAT points to a ready ROB producer, fold value into local snapshot.
             // This avoids introducing avoidable dependencies in newly dispatched ops.
-            if (arch_reg < 0 || arch_reg >= rat_view.size())
+            if (arch_reg < 0 || static_cast<size_t>(arch_reg) >= rat_view.size())
             {
                 return;
             }
@@ -405,7 +405,7 @@ public:
     bool completed()
     {
         // Machine is done when no fetchable instructions and no speculative work remains.
-        return pc >= inst_memory.size() && !has_fetched_inst && !has_decode_inst && rob->isEmpty();
+        return pc >= static_cast<int>(inst_memory.size()) && !has_fetched_inst && !has_decode_inst && rob->isEmpty();
     }
 
     bool step()
@@ -459,7 +459,7 @@ public:
     {
         // User-facing register + predictor statistics dump.
         std::cout << "\n=== ARCHITECTURAL STATE (CYCLE " << clock_cycle << ") ===\n";
-        for (int i = 0; i < ARF.size(); i++)
+        for (size_t i = 0; i < ARF.size(); i++)
         {
             std::cout << "x" << i << ": " << std::setw(4) << ARF[i] << " | ";
             if ((i + 1) % 8 == 0)

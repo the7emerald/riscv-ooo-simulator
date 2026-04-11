@@ -145,7 +145,7 @@ public:
         {
             // Commit register result to architectural register file.
             // x0 is intentionally kept immutable by requiring reg id > 0.
-            if (buffer[head].arch_reg_id > 0 && buffer[head].arch_reg_id < reg_file.size())
+            if (buffer[head].arch_reg_id > 0 && static_cast<size_t>(buffer[head].arch_reg_id) < reg_file.size())
             {
                 reg_file[buffer[head].arch_reg_id] = buffer[head].value;
                 // Clear RAT mapping only if it still points to this committing tag.

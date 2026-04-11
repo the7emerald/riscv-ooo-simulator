@@ -63,7 +63,7 @@ int main(int argc, char* argv[]) {
     cpu.dumpArchitecturalState();
 
     // Dump full memory contents used by assignment output format.
-    for (int i=0;i<cpu.Memory.size();i++) {
+    for (size_t i = 0; i < cpu.Memory.size(); i++) {
         cout << cpu.Memory[i] << " ";
     }
     cout << endl;

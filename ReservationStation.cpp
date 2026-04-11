@@ -26,7 +26,7 @@ public:
 
     bool isFull()
     {
-        return entries.size() >= size;
+        return entries.size() >= static_cast<size_t>(size);
     }
 
     // Insert one decoded micro-op into the station.
@@ -102,7 +102,7 @@ public:
     pair<int, RSEntry*> getReadyEntryWithIndex()
     {
         // Oldest-first policy: scan in queue order and select first ready non-executing op.
-        for (int i = 0; i < entries.size(); i++)
+        for (size_t i = 0; i < entries.size(); i++)
         {
             if (entries[i].ready && !entries[i].executing) // only consider ready entries that are not currently executing
                 return {entries[i].rs_id, &entries[i]};
