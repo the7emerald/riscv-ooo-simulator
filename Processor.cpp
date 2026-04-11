@@ -1,0 +1,381 @@
+#include "Processor.h"
+
+#include <iomanip>
+#include <stdexcept>
+
+Processor::Processor(ProcessorConfig &config)
+{
+    pc = 0;
+    clock_cycle = 0;
+    ARF.resize(config.num_regs, 0);
+    Memory.resize(config.mem_size, 0);
+
+    rob = new ReorderBuffer(config.rob_size);
+    rat = new RegisterAliasTable(config.num_regs, config.rob_size);
+    units.emplace_back(UnitType::ADDER, config.add_lat, config.adder_rs_size);
+    units.emplace_back(UnitType::MULTIPLIER, config.mul_lat, config.mult_rs_size);
+    units.emplace_back(UnitType::DIVIDER, config.div_lat, config.div_rs_size);
+    units.emplace_back(UnitType::LOGIC, config.logic_lat, config.logic_rs_size);
+    units.emplace_back(UnitType::BRANCH, config.add_lat, config.br_rs_size);
+    lsq = new LoadStoreQueue(config.lsq_rs_size, config.mem_lat);
+    bp = BranchPredictor();
+}
+
+void Processor::flush()
+{
+    rob->flushBuff();
+    rat->flushRAT();
+    for (auto &unit : units)
+    {
+        unit.flush();
+    }
+    lsq->flush();
+    has_fetched_inst = false;
+    has_decode_inst = false;
+    fetched_predicted_next_pc = -1;
+    decode_predicted_next_pc = -1;
+    control_hazard_flush = false;
+}
+
+void Processor::broadcastOnCDB(const std::vector<std::tuple<int, int, bool>> &cdb)
+{
+    for (const auto &broadcast : cdb)
+    {
+        auto [tag, value, has_exception] = broadcast;
+        for (auto &unit : units)
+        {
+            unit.capture(tag, value);
+        }
+        lsq->capture(tag, value);
+        rob->updateEntry(tag, value, has_exception);
+    }
+}
+
+void Processor::stageFetch()
+{
+    if (has_fetched_inst)
+    {
+        return;
+    }
+    if (pc < 0 || static_cast<size_t>(pc) >= inst_memory.size())
+    {
+        return;
+    }
+
+    Instruction inst = inst_memory[pc];
+    fetched_inst = inst;
+    has_fetched_inst = true;
+
+    if (inst.op == OpCode::BEQ || inst.op == OpCode::BNE || inst.op == OpCode::BLT || inst.op == OpCode::BLE)
+    {
+        fetched_predicted_next_pc = bp.predict(inst.pc, inst.imm, inst.op);
+        pc = fetched_predicted_next_pc;
+    }
+    else if (inst.op == OpCode::J)
+    {
+        fetched_predicted_next_pc = inst.pc + inst.imm;
+        pc = fetched_predicted_next_pc;
+    }
+    else
+    {
+        fetched_predicted_next_pc = inst.pc + 1;
+        pc = fetched_predicted_next_pc;
+    }
+}
+
+void Processor::stageDecode()
+{
+    if (!has_decode_inst && has_fetched_inst)
+    {
+        decode_inst = fetched_inst;
+        decode_predicted_next_pc = fetched_predicted_next_pc;
+        has_decode_inst = true;
+        has_fetched_inst = false;
+    }
+
+    if (!has_decode_inst)
+    {
+        return;
+    }
+
+    Instruction &inst = decode_inst;
+
+    int unit_idx = -1;
+    if (inst.op == OpCode::ADD || inst.op == OpCode::SUB || inst.op == OpCode::ADDI || inst.op == OpCode::SLT ||
+        inst.op == OpCode::SLTI)
+    {
+        unit_idx = 0;
+    }
+    else if (inst.op == OpCode::MUL)
+    {
+        unit_idx = 1;
+    }
+    else if (inst.op == OpCode::DIV || inst.op == OpCode::REM)
+    {
+        unit_idx = 2;
+    }
+    else if (inst.op == OpCode::AND || inst.op == OpCode::OR || inst.op == OpCode::XOR || inst.op == OpCode::ANDI ||
+             inst.op == OpCode::ORI || inst.op == OpCode::XORI)
+    {
+        unit_idx = 3;
+    }
+    else if (inst.op == OpCode::BEQ || inst.op == OpCode::BNE || inst.op == OpCode::BLT || inst.op == OpCode::BLE)
+    {
+        unit_idx = 4;
+    }
+
+    bool is_memory = (inst.op == OpCode::LW || inst.op == OpCode::SW);
+    bool needs_rs = !is_memory && (unit_idx != -1);
+
+    if (rob->isFull())
+    {
+        return;
+    }
+    if (needs_rs && units[unit_idx].rs.isFull())
+    {
+        return;
+    }
+    if (is_memory && lsq->isFull())
+    {
+        return;
+    }
+
+    bool writes_reg = (inst.op == OpCode::ADD || inst.op == OpCode::SUB || inst.op == OpCode::ADDI || inst.op == OpCode::MUL ||
+                       inst.op == OpCode::DIV || inst.op == OpCode::REM || inst.op == OpCode::SLT || inst.op == OpCode::SLTI ||
+                       inst.op == OpCode::AND || inst.op == OpCode::OR || inst.op == OpCode::XOR || inst.op == OpCode::ANDI ||
+                       inst.op == OpCode::LW ||
+                       inst.op == OpCode::ORI || inst.op == OpCode::XORI);
+
+    int arch_dest = writes_reg ? inst.dest : -1;
+    int rob_id = rob->allocateEntry(arch_dest, 0, inst.pc);
+    if (rob_id == -1)
+    {
+        return;
+    }
+    rob->setEntryMetadata(rob_id, inst.op, inst.imm, decode_predicted_next_pc);
+
+    std::vector<int> rat_view = rat->getTableSnapshot();
+    std::vector<int> reg_view = ARF;
+
+    if (inst.op == OpCode::J)
+    {
+        if (writes_reg && inst.dest > 0)
+        {
+            rat->updateRegMap(inst.dest, rob_id);
+        }
+        rob->updateEntry(rob_id, 0, false);
+        has_decode_inst = false;
+        return;
+    }
+
+    if (!is_memory && unit_idx == -1)
+    {
+        has_decode_inst = false;
+        return;
+    }
+
+    auto materializeReadySource = [&](int arch_reg)
+    {
+        if (arch_reg < 0 || static_cast<size_t>(arch_reg) >= rat_view.size())
+        {
+            return;
+        }
+        int tag = rat_view[arch_reg];
+        if (tag != -1 && rob->isEntryReady(tag))
+        {
+            reg_view[arch_reg] = rob->getEntryValue(tag);
+            rat_view[arch_reg] = -1;
+        }
+    };
+
+    materializeReadySource(inst.src1);
+    materializeReadySource(inst.src2);
+
+    if (is_memory)
+    {
+        auto readSourceTagValue = [&](int arch_reg)
+        {
+            int tag = -1;
+            int value = 0;
+            if (arch_reg >= 0 && arch_reg < static_cast<int>(rat_view.size()))
+            {
+                tag = rat_view[arch_reg];
+                if (tag == -1)
+                {
+                    value = reg_view[arch_reg];
+                }
+            }
+            return std::make_pair(tag, value);
+        };
+
+        int lsq_slot = -1;
+        if (inst.op == OpCode::LW)
+        {
+            auto [baseTag, baseValue] = readSourceTagValue(inst.src1);
+            lsq_slot = lsq->addEntry(inst.op, rob_id, baseTag, baseValue, inst.imm);
+        }
+        else
+        {
+            auto [baseTag, baseValue] = readSourceTagValue(inst.src2);
+            auto [storeTag, storeValue] = readSourceTagValue(inst.src1);
+            lsq_slot = lsq->addEntry(inst.op, rob_id, baseTag, baseValue, inst.imm, storeTag, storeValue, storeTag == -1);
+        }
+
+        if (lsq_slot == -1)
+        {
+            return;
+        }
+
+        if (writes_reg && inst.dest > 0)
+        {
+            rat->updateRegMap(inst.dest, rob_id);
+        }
+
+        has_decode_inst = false;
+        return;
+    }
+
+    bool src2_is_imm = (inst.op == OpCode::ADDI || inst.op == OpCode::SLTI || inst.op == OpCode::ANDI || inst.op == OpCode::ORI || inst.op == OpCode::XORI);
+    int rs_slot = units[unit_idx].rs.addEntry(rat_view, reg_view, rob_id, inst.src1, src2_is_imm ? -1 : inst.src2, inst.op, src2_is_imm, inst.imm);
+
+    if (rs_slot == -1)
+    {
+        return;
+    }
+
+    if (writes_reg && inst.dest > 0)
+    {
+        rat->updateRegMap(inst.dest, rob_id);
+    }
+
+    has_decode_inst = false;
+}
+
+void Processor::stageExecuteAndBroadcast(std::vector<std::tuple<int, int, bool>> &cdb)
+{
+    for (auto &unit : units)
+    {
+        unit.executeCycle();
+        if (unit.has_result)
+        {
+            cdb.emplace_back(unit.result_tag, unit.result_value, unit.has_exception);
+        }
+    }
+    lsq->executeCycle(Memory);
+    for (const auto &lsq_broadcast : lsq->getCompletedBroadcasts())
+    {
+        cdb.push_back(lsq_broadcast);
+    }
+}
+
+bool Processor::stageCommit()
+{
+    const ROBEntry *head = rob->peekHeadEntry();
+    int head_tag = rob->getHeadIndex();
+    if (head != nullptr)
+    {
+        if (head->op == OpCode::LW && head->ready)
+        {
+            if (!lsq->canCommitLoad(head_tag))
+            {
+                return false;
+            }
+        }
+        else if (head->op == OpCode::SW && head->ready)
+        {
+            if (!lsq->canCommitStore(head_tag))
+            {
+                return false;
+            }
+        }
+    }
+
+    bool should_flush = false;
+    int correct_pc = pc;
+    bool to_clear = rob->commitROB(exception, pc, should_flush, correct_pc, bp);
+    if (should_flush)
+    {
+        flush();
+        pc = correct_pc;
+        control_hazard_flush = true;
+        return false;
+    }
+
+    if (to_clear && head != nullptr)
+    {
+        if (head->op == OpCode::LW)
+        {
+            lsq->commitLoadByRobTag(head_tag);
+        }
+        else if (head->op == OpCode::SW)
+        {
+            if (!lsq->commitStoreByRobTag(head_tag, Memory))
+            {
+                throw std::runtime_error("Failed to commit store at ROB head");
+            }
+        }
+    }
+
+    return to_clear;
+}
+
+bool Processor::completed()
+{
+    return pc >= static_cast<int>(inst_memory.size()) && !has_fetched_inst && !has_decode_inst && rob->isEmpty();
+}
+
+bool Processor::step()
+{
+    if (completed())
+    {
+        return false;
+    }
+    clock_cycle++;
+    bool toClear = stageCommit();
+    if (control_hazard_flush)
+    {
+        control_hazard_flush = false;
+        return true;
+    }
+    if (exception)
+    {
+        flush();
+        return false;
+    }
+    std::vector<std::tuple<int, int, bool>> cdb;
+    stageExecuteAndBroadcast(cdb);
+    stageDecode();
+    stageFetch();
+    for (auto &unit : units)
+    {
+        if (unit.has_rs_to_remove)
+        {
+            unit.rs.removeRS(unit.rs_id_to_remove);
+            unit.has_rs_to_remove = false;
+            unit.rs_id_to_remove = -1;
+        }
+    }
+    rob->clearHeadROB(toClear, ARF, rat);
+    broadcastOnCDB(cdb);
+    if (completed())
+    {
+        return false;
+    }
+    return true;
+}
+
+void Processor::dumpArchitecturalState()
+{
+    std::cout << "\n=== ARCHITECTURAL STATE (CYCLE " << clock_cycle << ") ===\n";
+    for (size_t i = 0; i < ARF.size(); i++)
+    {
+        std::cout << "x" << i << ": " << std::setw(4) << ARF[i] << " | ";
+        if ((i + 1) % 8 == 0)
+            std::cout << std::endl;
+    }
+    if (exception)
+    {
+        std::cout << "EXCEPTION raised by instruction " << pc + 1 << std::endl;
+    }
+    std::cout << "Branch Predictor Stats: " << bp.correct_predictions << "/" << bp.total_branches << " correct.\n";
+}

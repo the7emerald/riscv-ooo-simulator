@@ -1,5 +1,10 @@
 #include "Processor.h"
 
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <sstream>
+
 namespace
 {
 // Remove leading/trailing whitespace from a line/token.

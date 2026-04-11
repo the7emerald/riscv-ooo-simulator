@@ -3,6 +3,7 @@
 #include <iostream>
 #include <vector>
 #include <map>
+#include <unordered_map>
 
 // Simple per-PC 2-bit saturating counter branch predictor.
 // Counter meaning:
