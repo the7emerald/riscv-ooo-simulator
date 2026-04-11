@@ -1,15 +1,1 @@
-Exceptions:
-1. If immediate value for any instruction does not fit in 32 bits.
-2. If the instruction format is invalid (e.g., wrong number of operands, invalid register names, etc.)
-3. If there is an attempt to access memory outside the bounds of the simulated memory.
-4. The result of any mathematical operation (ADD, SUB, MUL, DIV, REM) exceeds the range of a 32-bit signed integer.
-5. If there is an attempt to divide by zero in DIV or REM instructions.
-6. When a jump is targeted to an invalid program counter.
-
-make run FILE=<filename.s>
-This command runs preprocessing on the target code.
-This preprocessing may reorder instructions to improve IPC.
-
-Make a queue which if filled with the instructions of the program.
-Hashmap of tag to program counter for jump instructions.
-Hashmap of identifier to memory address for load, store.
+compilation warnings, refactoring, makefile updation

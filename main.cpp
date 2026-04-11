@@ -44,17 +44,17 @@ int main(int argc, char* argv[]) {
         // cpu.dumpArchitecturalState(); (Debug statement to print state every cycle in case wrong output is recieved.)
         cycle_count++;
         if (max_cycles != -1 && cycle_count == max_cycles) {
-            cout << "\n[!] Execution halted at cycle limit: " << max_cycles << "\n";
+            cout << "[!] Execution halted at cycle limit: " << max_cycles << "\n";
             break;
         }
     }
 
     if (max_cycles == -1) {
         if (cpu.exception) {
-            cout << "\n[+] Execution halted due to exception after " << cpu.clock_cycle << " cycles.\n";
+            cout << "[+] Execution halted due to exception after " << cpu.clock_cycle << " cycles.\n";
         }
         else {
-            cout << "\n[+] Execution complete naturally in " << cpu.clock_cycle << " cycles.\n";
+            cout << "[+] Execution complete naturally in " << cpu.clock_cycle << " cycles.\n";
         }
     }
 
