@@ -106,10 +106,12 @@ void Processor::loadProgram(const std::string &filename)
     }
 
     // Reset Processor state before loading new program.
-    // This could be done in constructor, but keeping it in loadProgram allows running
-    // multiple programs on the same processor.
+    // Keep this here to support running multiple programs on one Processor instance.
+    flush();
     inst_memory.clear();
+    std::fill(ARF.begin(), ARF.end(), 0);
     std::fill(Memory.begin(), Memory.end(), 0);
+    bp = BranchPredictor();
     pc = 0;
     clock_cycle = 0;
     exception = false;

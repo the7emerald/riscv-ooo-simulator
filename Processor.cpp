@@ -275,14 +275,14 @@ bool Processor::stageCommit()
     int head_tag = rob->getHeadIndex();
     if (head != nullptr)
     {
-        if (head->op == OpCode::LW && head->ready)
+        if (head->op == OpCode::LW && head->ready && !head->raiseException)
         {
             if (!lsq->canCommitLoad(head_tag))
             {
                 return false;
             }
         }
-        else if (head->op == OpCode::SW && head->ready)
+        else if (head->op == OpCode::SW && head->ready && !head->raiseException)
         {
             if (!lsq->canCommitStore(head_tag))
             {
@@ -336,7 +336,8 @@ bool Processor::step()
     if (control_hazard_flush)
     {
         control_hazard_flush = false;
-        return true;
+        // A misprediction flush may also terminate execution (e.g., last loop branch).
+        return !completed();
     }
     if (exception)
     {
