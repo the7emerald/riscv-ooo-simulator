@@ -1,20 +1,19 @@
 # Compiler and flags
 CXX = g++
 CXXFLAGS = -std=c++17 -Wall
+FILE ?= main.cpp
+SOURCES = $(wildcard src/*.cpp)
+.DEFAULT_GOAL := compile
 
 ifeq ($(OS),Windows_NT)
 EXE_EXT = .exe
 BIN = main$(EXE_EXT)
-PYTHON = python
-CHMOD_TEST = @echo "Skipping chmod on Windows"
-RUN_TESTS = bash run_tests.sh
+RUN_TESTS = bash tests/run_tests.sh
 CLEAN_FILES = if exist "$(BIN)" del /Q /F "$(BIN)" & if exist "output.txt" del /Q /F "output.txt"
 else
 EXE_EXT =
 BIN = main$(EXE_EXT)
-PYTHON = python3
-CHMOD_TEST = chmod +x run_tests.sh
-RUN_TESTS = ./run_tests.sh
+RUN_TESTS = bash tests/run_tests.sh
 CLEAN_FILES = rm -f "$(BIN)" output.txt
 endif
 
@@ -26,23 +25,20 @@ endif
 # This target compiles your files with the provided main file.
 compile:
 	@echo "Compiling simulator:"
-	$(CXX) $(CXXFLAGS) $(FILE) Parser.cpp Processor.cpp ReorderBuffer.cpp ReservationStation.cpp ExecutionUnit.cpp LoadStoreQueue.cpp BranchPredictor.cpp RegisterAliasTable.cpp Basics.cpp -o $(BIN)
+	$(CXX) $(CPPFLAGS) -Iinclude $(CXXFLAGS) $(FILE) $(SOURCES) $(LDFLAGS) $(LDLIBS) -o $(BIN)
 	@echo "Build successful, '$(BIN)' created."
 
 # ==========================================
-# make run FILE=<filename.s>
+# make run FILE=<filename.s> (validate input; parsed directly by C++)
 # ==========================================
 run:
-	@echo "Preprocessing $(FILE)..."
-	$(PYTHON) compiler.py $(FILE)
-	@echo "Preprocessing complete."
+	@$(if $(wildcard $(FILE)),echo "Input found: $(FILE). Labels and comments are parsed by the simulator; no preprocessing needed.",$(error Input file not found: $(FILE)))
 
 # ==========================================
 # make test
 # ==========================================
-# Ensures run_tests.sh is executable (where applicable) and runs it.
-test:
-	@$(CHMOD_TEST)
+# Build the simulator and compare supplied reference outputs.
+test: compile
 	@$(RUN_TESTS)
 
 # ==========================================

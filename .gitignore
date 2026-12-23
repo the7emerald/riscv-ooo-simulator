@@ -1,0 +1,7 @@
+/main
+/main.exe
+/output.txt
+*.o
+*.d
+__pycache__/
+.DS_Store
